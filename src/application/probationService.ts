@@ -1,0 +1,106 @@
+// application 계층 — 유스케이스. domain만 import, I/O는 포트로 받는다(SPEC 「관문 2」).
+import {
+  decide, recordVerdict, revoke, laneKey,
+  type WriteRequest, type WriteKind, type StandingDecision, type Ledger, type Policies, type Verdict,
+} from '../domain/probation.ts';
+
+export interface WritePayload {
+  body?: string;                        // comment
+  fields?: Record<string, unknown>;     // field_edit · create
+  transitionId?: string;                // transition
+  summary?: string;                     // create
+}
+export interface Draft { id: string; request: WriteRequest; payload: WritePayload; reason: string; createdAt: string; }
+export interface AuditEntry { at: string; lane: string; issueKey: string; event: string; reason: string; }
+export type LaneRef = Pick<WriteRequest, 'agentId' | 'kind' | 'area' | 'issueKey'>;
+
+export interface Ports {
+  ledger: { load(): Promise<Ledger>; save(l: Ledger): Promise<void> };
+  decisions: { forArea(area: string): Promise<StandingDecision[]> };
+  drafts: { put(d: Draft): Promise<void>; get(id: string): Promise<Draft | undefined>; remove(id: string): Promise<void>; list(): Promise<Draft[]> };
+  jira: { snapshot(issueKey: string): Promise<Record<string, string>>; apply(r: WriteRequest, p: WritePayload): Promise<void> };
+  audit: { append(e: AuditEntry): Promise<void> };
+  agents: { isAgent(accountId: string): Promise<boolean> };
+  clock: { now(): string; newId(): string };
+}
+
+export interface WriteAsk { agentId: string; kind: WriteKind; area: string; issueKey: string; payload: WritePayload; }
+export interface WriteOutcome { status: 'applied' | 'drafted'; reason: string; draftId?: string; }
+
+export class ProbationService {
+  private readonly p: Ports;
+  private readonly policies?: Policies;
+  constructor(p: Ports, policies?: Policies) { this.p = p; this.policies = policies; }
+
+  async requestWrite(ask: WriteAsk): Promise<WriteOutcome> {
+    const target = ask.kind === 'create' ? {} : await this.p.jira.snapshot(ask.issueKey);
+    const req: WriteRequest = { agentId: ask.agentId, kind: ask.kind, area: ask.area, issueKey: ask.issueKey, target };
+    const d = await this.judge(req);
+    if (d.action === 'apply') {
+      await this.p.jira.apply(req, ask.payload);
+      await this.log(req, 'applied', d.reason);
+      return { status: 'applied', reason: d.reason };
+    }
+    const draftId = await this.hold(req, ask.payload, d.reason);
+    return { status: 'drafted', reason: d.reason, draftId };
+  }
+
+  async judgeDraft(draftId: string, verdict: Verdict): Promise<WriteOutcome> {
+    const draft = await this.p.drafts.get(draftId);
+    if (!draft) throw new Error(`draft not found: ${draftId}`);
+    const ledger = await this.p.ledger.load();
+    await this.p.ledger.save(recordVerdict(ledger, draft.request, verdict, this.policies));
+    if (verdict === 'approved') await this.p.jira.apply(draft.request, draft.payload);
+    await this.p.drafts.remove(draftId);
+    await this.log(draft.request, verdict, `draft:${draftId}`);
+    return { status: verdict === 'approved' ? 'applied' : 'drafted', reason: verdict };
+  }
+
+  async rejectApplied(ref: LaneRef): Promise<void> {
+    const req = { ...ref, target: {} };
+    const ledger = await this.p.ledger.load();
+    await this.p.ledger.save(recordVerdict(ledger, req, 'rejected', this.policies));
+    await this.log(req, 'rejected-after-apply', 'human');
+  }
+
+  async reportOutsideWrite(ref: LaneRef): Promise<'revoked' | 'ignored'> {
+    if (!(await this.p.agents.isAgent(ref.agentId))) return 'ignored';
+    const req = { ...ref, target: {} };
+    await this.p.ledger.save(revoke(await this.p.ledger.load(), req));
+    await this.log(req, 'revoked', 'outside-write');
+    return 'revoked';
+  }
+
+  async validateTransition(t: { accountId: string; area: string; issueKey: string; transitionId: string }):
+    Promise<{ result: boolean; errorMessage?: string }> {
+    if (!(await this.p.agents.isAgent(t.accountId))) return { result: true };
+    const req: WriteRequest = {
+      agentId: t.accountId, kind: 'transition', area: t.area, issueKey: t.issueKey,
+      target: await this.p.jira.snapshot(t.issueKey),
+    };
+    const d = await this.judge(req);
+    if (d.action === 'apply') { await this.log(req, 'applied', d.reason); return { result: true }; }
+    const id = await this.hold(req, { transitionId: t.transitionId }, d.reason);
+    return { result: false, errorMessage: `Agent on probation for ${laneKey(req)} (${d.reason}) — held as draft ${id} for human approval.` };
+  }
+
+  listDrafts(): Promise<Draft[]> { return this.p.drafts.list(); }
+
+  private async judge(req: WriteRequest) {
+    const [ledger, decisions] = await Promise.all([this.p.ledger.load(), this.p.decisions.forArea(req.area)]);
+    const d = decide(ledger, req, decisions, this.policies);
+    if (d.ledger !== ledger) await this.p.ledger.save(d.ledger);
+    return d;
+  }
+
+  private async hold(req: WriteRequest, payload: WritePayload, reason: string): Promise<string> {
+    const id = this.p.clock.newId();
+    await this.p.drafts.put({ id, request: req, payload, reason, createdAt: this.p.clock.now() });
+    await this.log(req, 'drafted', reason);
+    return id;
+  }
+
+  private log(req: WriteRequest, event: string, reason: string) {
+    return this.p.audit.append({ at: this.p.clock.now(), lane: laneKey(req), issueKey: req.issueKey, event, reason });
+  }
+}

@@ -1,0 +1,86 @@
+# app.id는 `forge register`(Atlassian 개발자 계정 필요) 때 발급 — 그 전까지 자리표시자.
+modules:
+  action:
+    - key: request-write
+      name: Request a Jira write (probation-gated)
+      function: request-write-fn
+      actionVerb: UPDATE
+      description: "Gate an agent write (comment, field edit, transition, create): held as a draft until its lane (agent x kind x project) earns autonomy from human approvals (Wilson lower bound >= 0.85, min 20)."
+      inputs:
+        agentId:
+          title: Agent id
+          type: string
+          required: true
+          description: Account id of the agent requesting the write
+        kind:
+          title: Write kind
+          type: string
+          required: true
+          description: "One of: comment, field_edit, transition, create"
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: Target issue key (not needed for create)
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: Project key for create
+        body:
+          title: Comment body
+          type: string
+          required: false
+          description: Text of the comment
+        fieldsJson:
+          title: Fields JSON
+          type: string
+          required: false
+          description: JSON object of fields for field_edit or create
+        transitionId:
+          title: Transition id
+          type: string
+          required: false
+          description: Workflow transition id for transition
+        summary:
+          title: Summary
+          type: string
+          required: false
+          description: Summary for create
+  rovo:agent:
+    - key: probation-steward
+      name: Probation Steward
+      description: Lets AI agents earn write autonomy in Jira from their human approval record.
+      prompt: >
+        You submit Jira writes on behalf of agents through the request-write action and report whether
+        the write was applied or held as a draft, with the reason.
+      actions:
+        - request-write
+  jira:workflowValidator:
+    - key: probation-validator
+      name: Agent probation gate
+      description: Blocks workflow transitions made by agent accounts whose lane is still on probation and holds them as drafts.
+      function: validate-fn
+  trigger:
+    - key: on-commented
+      function: on-commented-fn
+      events:
+        - avi:jira:commented:issue
+  function:
+    - key: request-write-fn
+      handler: index.requestWrite
+    - key: validate-fn
+      handler: index.validate
+    - key: on-commented-fn
+      handler: index.onCommented
+    - key: resolver-fn
+      handler: index.resolverHandler
+app:
+  runtime:
+    name: nodejs22.x
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - storage:app

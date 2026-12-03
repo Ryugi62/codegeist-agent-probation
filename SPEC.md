@@ -46,3 +46,21 @@ Jira에 새로 연결된 AI 에이전트의 쓰기를 처음에는 전부 **초�
 
 ## 구조 (Clean Architecture)
 `src/domain/` ← `src/application/` ← `src/adapters/`(Forge resolver·MCP·storage) ← `src/infrastructure/`(manifest). 역방향 import 금지.
+
+## 관문 2 — application 계층 + Forge 어댑터 (2026-12-03)
+목적: 도메인 판정을 실제 쓰기 흐름에 꽂는다. 계정 없이 끝낼 수 있는 몫(시험·manifest)까지, 설치는 개발자 계정 뒤.
+| 말 | 코드 | 뜻 |
+|---|---|---|
+| 쓰기 요청 | `requestWrite` | 에이전트 쓰기 1건 → 대상 상태 조회 → 판정 → 반영(`applied`) 또는 초안 저장(`drafted`) |
+| 초안 판정 | `judgeDraft` | 사람이 초안을 승인(반영+기록)·거절(기록만) |
+| 사후 거절 | `rejectApplied` | 이미 반영된 자율 쓰기를 사람이 거절 → 칸 되돌림 |
+| 바깥 쓰기 감지 | `reportOutsideWrite` | 앱을 거치지 않은 에이전트 쓰기(자체 REST)를 이벤트로 감지 → 칸 되돌림(사후, 막지는 못함) |
+| 전환 검증 | `validateTransition` | 워크플로 검증기 — 에이전트 계정의 전환이 수습 칸이면 막고 초안으로 |
+| 판정 기록 | `AuditEntry` | 모든 판정 1줄(시각·칸·결과·사유) — 실측 표의 원자료 |
+성공 조건(숫자):
+1. application 시험 ≥10, 어댑터 계약 시험 ≥6, 구조 시험(역방향 import 0, domain·application의 `@forge` import 0) ≥1 — 전부 통과, 기존 도메인 18 유지.
+2. 수습 칸 쓰기 1건 → Jira 쓰기 호출 0 · 초안 1 · 판정 기록 1. 승인 → Jira 쓰기 호출 정확히 1.
+3. 자율 칸 충돌 쓰기 → Jira 쓰기 0 · 초안 1 · 칸 기록 0으로.
+4. 사람 계정(에이전트 목록에 없는 계정)의 전환은 검증기가 항상 통과(사람 업무를 막지 않는다).
+5. REST 경로: 댓글 `POST /rest/api/3/issue/{key}/comment`(ADF) · 필드 `PUT /rest/api/3/issue/{key}` · 전환 `POST …/transitions` · 생성 `POST /rest/api/3/issue` — 계약 시험 고정. 이슈 키는 `^[A-Z][A-Z0-9_]+-\d+$`만 통과(경로 주입 0).
+비목표(이번 관문): Custom UI 승인 화면(다음 관문) · 실사이트 설치(개발자 계정 필요) · 동시 쓰기 잠금(원장 1키 읽고-쓰기 — 한계로 명시).

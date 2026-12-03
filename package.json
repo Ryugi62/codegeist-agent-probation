@@ -2,6 +2,22 @@
   "name": "agent-probation",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node --test 'test/**/*.test.ts'" },
-  "engines": { "node": ">=22.18" }
+  "scripts": {
+    "test": "node --test 'test/**/*.test.ts'",
+    "typecheck": "tsc -p .",
+    "manifest": "node scripts/validate-manifest.cjs",
+    "check": "npm run typecheck && npm run manifest && npm test"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "dependencies": {
+    "@forge/api": "^8.5.1",
+    "@forge/kvs": "^2.1.3",
+    "@forge/resolver": "^2.0.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
 }

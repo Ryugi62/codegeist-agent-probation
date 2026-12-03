@@ -1,0 +1,112 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { makeJiraPort, type RequestJira } from '../src/adapters/jiraRest.ts';
+import { makeKvPorts, type KeyValue } from '../src/adapters/kvStores.ts';
+import { makeHandlers } from '../src/adapters/forgeHandlers.ts';
+import { ProbationService } from '../src/application/probationService.ts';
+import type { WriteRequest } from '../src/domain/probation.ts';
+
+function fakeJira(status = 'Open') {
+  const calls: Array<{ path: string; method: string; body?: unknown }> = [];
+  const rq: RequestJira = async (path, init) => {
+    calls.push({ path, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(init.body) : undefined });
+    return { ok: true, status: 200, json: async () => ({ fields: { status: { name: status } } }) };
+  };
+  return { rq, calls };
+}
+const r = (kind: WriteRequest['kind'], issueKey = 'PAY-1'): WriteRequest => ({ agentId: 'bot-a', kind, area: 'PAY', issueKey, target: {} });
+function memKv(): KeyValue & { m: Map<string, unknown> } {
+  const m = new Map<string, unknown>();
+  return { m, get: async (k) => m.get(k), set: async (k, v) => { m.set(k, structuredClone(v)); }, delete: async (k) => { m.delete(k); } };
+}
+
+test('REST 계약: 댓글 = POST …/comment, ADF 본문', async () => {
+  const j = fakeJira(); await makeJiraPort(j.rq).apply(r('comment'), { body: 'hello' });
+  assert.equal(j.calls[0].method, 'POST'); assert.equal(j.calls[0].path, '/rest/api/3/issue/PAY-1/comment');
+  assert.deepEqual(j.calls[0].body, { body: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'hello' }] }] } });
+});
+test('REST 계약: 필드 = PUT /issue/{key}, 전환 = POST …/transitions, 생성 = POST /issue', async () => {
+  const j = fakeJira(); const port = makeJiraPort(j.rq);
+  await port.apply(r('field_edit'), { fields: { priority: { name: 'High' } } });
+  await port.apply(r('transition'), { transitionId: '31' });
+  await port.apply(r('create', 'PAY'), { summary: 'New', fields: { labels: ['agent'] } });
+  assert.deepEqual(j.calls.map(c => `${c.method} ${c.path}`), [
+    'PUT /rest/api/3/issue/PAY-1', 'POST /rest/api/3/issue/PAY-1/transitions', 'POST /rest/api/3/issue']);
+  assert.deepEqual(j.calls[1].body, { transition: { id: '31' } });
+  assert.deepEqual(j.calls[2].body, { fields: { labels: ['agent'], project: { key: 'PAY' }, summary: 'New', issuetype: { name: 'Task' } } });
+});
+test('REST 계약: 대상 상태 조회 = GET ?fields=status → { status }', async () => {
+  const j = fakeJira("Won't Fix");
+  assert.deepEqual(await makeJiraPort(j.rq).snapshot('PAY-1'), { status: "Won't Fix" });
+  assert.equal(j.calls[0].path, '/rest/api/3/issue/PAY-1?fields=status');
+});
+test('REST: 경로 주입 이슈 키는 호출 전에 거부', async () => {
+  const j = fakeJira(); const port = makeJiraPort(j.rq);
+  await assert.rejects(() => port.snapshot('PAY-1/../../user'), /invalid issue key/);
+  await assert.rejects(() => port.apply(r('comment', 'pay-1?x'), { body: 'x' }), /invalid issue key/);
+  assert.equal(j.calls.length, 0);
+});
+test('REST: Jira 오류 응답은 예외(조용히 성공 처리 금지)', async () => {
+  const rq: RequestJira = async () => ({ ok: false, status: 403, json: async () => ({}) });
+  await assert.rejects(() => makeJiraPort(rq).apply(r('comment'), { body: 'x' }), /Jira 403/);
+});
+test('KV 저장소: 원장·초안 목록·판정 기록 왕복, 기록은 최근 500건만', async () => {
+  const kv = memKv(); const p = makeKvPorts(kv);
+  assert.deepEqual(await p.ledger.load(), {});
+  await p.ledger.save({ 'a/comment/PAY': { approved: 1, rejected: 0, revocations: 0 } });
+  assert.equal((await p.ledger.load())['a/comment/PAY'].approved, 1);
+  const d = { id: 'd1', request: r('comment'), payload: { body: 'x' }, reason: 'probation', createdAt: 't' };
+  await p.drafts.put(d); assert.deepEqual((await p.drafts.list()).map(x => x.id), ['d1']);
+  await p.drafts.remove('d1'); assert.equal((await p.drafts.list()).length, 0); assert.equal(await p.drafts.get('d1'), undefined);
+  for (let i = 0; i < 505; i++) await p.audit.append({ at: String(i), lane: 'l', issueKey: 'PAY-1', event: 'e', reason: 'r' });
+  const log = kv.m.get('audit') as Array<{ at: string }>;
+  assert.equal(log.length, 500); assert.equal(log[0].at, '5');
+});
+test('KV 저장소: 결정은 영역별 키, 에이전트 목록으로 신원 판별', async () => {
+  const kv = memKv(); const p = makeKvPorts(kv);
+  kv.m.set('decisions:PAY', [{ id: 'D-7', area: 'PAY', kinds: ['transition'], when: {}, rule: 'x' }]);
+  kv.m.set('agents', ['bot-a']);
+  assert.equal((await p.decisions.forArea('PAY')).length, 1); assert.equal((await p.decisions.forArea('WEB')).length, 0);
+  assert.equal(await p.agents.isAgent('bot-a'), true); assert.equal(await p.agents.isAgent('human'), false);
+});
+
+function wired(status = 'Open') {
+  const kv = memKv(); kv.m.set('agents', ['bot-a']);
+  const j = fakeJira(status);
+  let n = 0;
+  const svc = new ProbationService({ ...makeKvPorts(kv), jira: makeJiraPort(j.rq), clock: { now: () => 't', newId: () => `d${++n}` } });
+  return { h: makeHandlers(svc), j, kv };
+}
+test('Rovo 액션: 수습 칸 댓글 요청 → Jira 쓰기 0, 초안 id 반환 · 영역 = 이슈 키 앞부분', async () => {
+  const { h, j } = wired();
+  const out = await h.requestWriteAction({ agentId: 'bot-a', kind: 'comment', issueKey: 'PAY-9', body: 'hi' });
+  assert.equal(out.status, 'drafted'); assert.equal(out.draftId, 'd1');
+  assert.deepEqual(j.calls.map(c => c.method), ['GET']);
+});
+test('Rovo 액션: 모르는 쓰기 종류·없는 agentId는 거부', async () => {
+  const { h } = wired();
+  await assert.rejects(() => h.requestWriteAction({ agentId: 'bot-a', kind: 'delete', issueKey: 'PAY-9' }), /kind/);
+  await assert.rejects(() => h.requestWriteAction({ kind: 'comment', issueKey: 'PAY-9' }), /agentId/);
+});
+test('워크플로 검증기: 수습 에이전트 → result false · 사람 → true', async () => {
+  const { h } = wired();
+  const agent = await h.validate({ issue: { key: 'PAY-3' }, transition: { id: 31 }, atlassianId: 'bot-a' });
+  assert.equal(agent.result, false);
+  const human = await h.validate({ issue: { key: 'PAY-3' }, transition: { id: 31 }, atlassianId: 'u-1' });
+  assert.equal(human.result, true);
+});
+test('댓글 이벤트: 에이전트 계정이 앱 밖에서 쓴 댓글 → 칸 되돌림', async () => {
+  const { h, kv } = wired();
+  kv.m.set('ledger', { 'bot-a/comment/PAY': { approved: 22, rejected: 0, revocations: 0 } });
+  const res = await h.onCommented({ issue: { key: 'PAY-4' }, comment: { author: { accountId: 'bot-a' } } });
+  assert.equal(res, 'revoked');
+  assert.equal((kv.m.get('ledger') as Record<string, { revocations: number }>)['bot-a/comment/PAY'].revocations, 1);
+});
+test('승인 화면 리졸버: 목록 → 승인 → Jira 쓰기 1', async () => {
+  const { h, j } = wired();
+  await h.requestWriteAction({ agentId: 'bot-a', kind: 'comment', issueKey: 'PAY-9', body: 'hi' });
+  assert.equal((await h.resolvers.listDrafts()).length, 1);
+  await h.resolvers.judgeDraft({ draftId: 'd1', verdict: 'approved' });
+  assert.equal(j.calls.filter(c => c.method === 'POST').length, 1);
+  await assert.rejects(() => h.resolvers.judgeDraft({ draftId: 'd1', verdict: 'maybe' }), /verdict/);
+});
