@@ -169,7 +169,7 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
     const approve = el('button', `btn ${i.conflict ? 'secondary' : main}`, i.conflict ? 'Override' : 'Approve');
     if (i.conflict) {
       const decisionId = i.why.match(/decision (\S+):/)?.[1] ?? 'decision';
-      armed(approve, `override:${i.id}`, `Override ${decisionId}`, 'danger', body, `Press Override ${decisionId} again to write it to Jira. This can't be undone.`, () => void act(`Overrode ${decisionId} — ${i.what} written to Jira`,
+      armed(approve, `override:${i.id}`, `Override ${decisionId}`, 'danger', row, `Press Override ${decisionId} again to write it to Jira. This can't be undone.`, () => void act(`Overrode ${decisionId} — ${i.what} written to Jira`,
         () => api.judge(i.id, 'approved'), lane, i.what));
       actions.append(approve, reject);
     } else {
@@ -242,7 +242,7 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
     let said = result?.text ?? '';
     if (result?.before !== undefined) {
       const after = s.lanes.find(l => l.lane === result!.lane);
-      if (after) said += `. Approvals to autonomy: ${result.before} → ${after.needed - after.approved}`;
+      if (after) said += `. Approvals to autonomy: ${result.before}\u00a0→\u00a0${after.needed - after.approved}`;
     }
     const saidLane = s.empty ? undefined : result?.lane; // 다 비면 결과는 맨 위 한 줄로
     result = null;
@@ -277,8 +277,12 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
     shown.forEach(g => page.append(group(g, g.lane === saidLane ? said : '', primaryLeft)));
 
     if (s.lanes.length > 0) {
-      const sec = el('section', 'card lanes');
-      sec.append(el('h2', 'card-title', 'All lanes'));
+      // 좁은 화면에서는 접어 둔다(카드에 이미 같은 숫자가 있다).
+      const sec = el('details', 'card lanes');
+      sec.open = !window.matchMedia('(max-width: 520px)').matches;
+      const sum = el('summary', 'lanes-summary');
+      sum.append(el('h2', 'card-title', `All lanes (${s.lanes.length})`));
+      sec.append(sum);
       const table = el('table');
       const head = el('tr');
       ['Lane', 'State', 'Approved', 'To autonomy', 'Sent back'].forEach(h => head.append(el('th', undefined, h)));
@@ -297,8 +301,10 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
       const card = root.querySelector<HTMLElement>(`section.card[data-lane="${CSS.escape(focusLane)}"]`);
       if (s.empty) root.querySelector<HTMLElement>('.top')?.scrollIntoView({ block: 'start' });
       else card?.querySelector<HTMLElement>('.card-status')?.scrollIntoView({ block: 'nearest' });
-      const next = card?.querySelector<HTMLElement>('.item:not(.pending) .btn:not(.secondary)')
-        ?? root.querySelector<HTMLElement>('.item:not(.pending) .btn:not(.secondary)') ?? root.querySelector<HTMLElement>('.empty .btn');
+      // 안전한 쪽: 충돌 행은 Keep decision(마지막), 일반 행은 Reject(처음)
+      const row = card?.querySelector<HTMLElement>('.item:not(.pending)') ?? root.querySelector<HTMLElement>('.item:not(.pending)');
+      const btns = row ? [...row.querySelectorAll<HTMLElement>('.item-actions .btn')] : [];
+      const next = (row?.classList.contains('conflict') ? btns[btns.length - 1] : btns[0]) ?? root.querySelector<HTMLElement>('.empty .btn');
       next?.focus({ preventScroll: true });
     }
   }

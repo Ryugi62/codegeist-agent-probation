@@ -55,6 +55,13 @@ with sync_playwright() as p:
     check('콘솔 오류 0 (390 두 번 탭)', not errs)
     pg.close()
 
+    for vp in ({'width': 1280, 'height': 900}, {'width': 390, 'height': 844}):
+        pg, errs = open_page(b, vp)
+        ov = pg.locator('li.item.conflict').get_by_role('button', name='Override')
+        y0 = ov.bounding_box()['y']; ov.click(); pg.wait_for_timeout(100)
+        y1 = pg.locator('li.item.conflict .btn.danger').bounding_box()['y']
+        check(f'Override 확정 대기 때 버튼이 제자리({vp["width"]})', abs(y1 - y0) < 2)
+        pg.close()
     pg, errs = open_page(b, {'width': 1280, 'height': 900})
     w0 = writes(pg)
     pg.locator('li.item[data-draft="draft-1"]').get_by_role('button', name='Reject').click()
