@@ -40,11 +40,16 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
   }), 250);
 
   const toGo = (lane?: string) => { const l = last?.lanes.find(x => x.lane === lane); return l ? l.needed - l.approved : undefined; };
-  function act(label: string, run: () => Promise<unknown>, lane?: string, raises = false) {
+  function act(label: string, run: () => Promise<unknown>, lane?: string, done?: string) {
     chain = chain.then(async () => {
       root.setAttribute('aria-busy', 'true');
-      const before = raises ? toGo(lane) : undefined;
-      try { await run(); result = { text: label, lane, before }; focusLane = lane; }
+      const before = toGo(lane);
+      try {
+        await run();
+        // 같은 초안의 옛 「Undone」 줄은 쓰기가 끝나면 지운다(틀린 기록이 남지 않게)
+        if (lane && done) log.set(lane, (log.get(lane) ?? []).filter(t => !done.split('\n').some(w => t.startsWith(`Undone — ${w} `))));
+        result = { text: label, lane, before }; focusLane = lane;
+      }
       catch (e) { result = { text: `Could not save: ${(e as Error).message}. Nothing was written — try again.`, lane }; }
       root.removeAttribute('aria-busy');
       await refresh();
@@ -53,15 +58,15 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
   }
 
   // 되돌릴 수 없는 쓰기(덮어쓰기·일괄 승인)는 두 번 눌러야 실행된다.
-  function armed(btn: HTMLButtonElement, key: string, confirmText: string, cls: string, hintHost: HTMLElement, run: () => void) {
+  function armed(btn: HTMLButtonElement, key: string, confirmText: string, cls: string, hintHost: HTMLElement, hintText: string, run: () => void) {
     const original = btn.textContent ?? '';
-    const hint = el('p', 'arm-hint', 'Tap again to confirm');
+    const hint = el('p', 'arm-hint', hintText);
     hint.setAttribute('role', 'status');
     let timer: ReturnType<typeof setTimeout> | undefined;
     const disarm = () => { armedAt.delete(key); btn.dataset.armed = ''; btn.classList.remove(cls); btn.textContent = original; hint.remove(); };
     const arm = (at: number) => {
       btn.dataset.armed = 'true'; btn.classList.add(cls); btn.textContent = confirmText;
-      hintHost.after(hint);
+      hintHost.append(hint);
       timer = setTimeout(disarm, ARM_MS - (Date.now() - at));
     };
     const prev = armedAt.get(key);
@@ -81,7 +86,7 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
     if (pending.has(i.id)) return;
     const timer = setTimeout(() => {
       pending.delete(i.id);
-      void act(label, () => api.judge(i.id, verdict), lane, verdict === 'rejected');
+      void act(label, () => api.judge(i.id, verdict), lane, i.what);
     }, undoMs);
     pending.set(i.id, { verb, what: i.what, at: Date.now(), deadline: Date.now() + undoMs, timer });
     focusLane = lane;
@@ -153,7 +158,7 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
       const u = el('button', 'btn secondary', `Undo · ${secsLeft(p)}s`);
       u.dataset.undo = i.id;
       u.addEventListener('click', () => undo(i.id));
-      actions.append(el('span', 'pending-text', `${p.verb}…`), u);
+      actions.append(el('span', 'pending-text', p.verb === 'Approving' ? 'Approving…' : `${p.verb}… this lane will need more approvals`), u);
       row.append(body, actions);
       return row;
     }
@@ -164,8 +169,8 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
     const approve = el('button', `btn ${i.conflict ? 'secondary' : main}`, i.conflict ? 'Override' : 'Approve');
     if (i.conflict) {
       const decisionId = i.why.match(/decision (\S+):/)?.[1] ?? 'decision';
-      armed(approve, `override:${i.id}`, `Override ${decisionId}`, 'danger', actions, () => void act(`Overrode ${decisionId} — ${i.what} written to Jira`,
-        () => api.judge(i.id, 'approved'), lane));
+      armed(approve, `override:${i.id}`, `Override ${decisionId}`, 'danger', body, `Press Override ${decisionId} again to write it to Jira. This can't be undone.`, () => void act(`Overrode ${decisionId} — ${i.what} written to Jira`,
+        () => api.judge(i.id, 'approved'), lane, i.what));
       actions.append(approve, reject);
     } else {
       approve.addEventListener('click', () => hold(i, lane, 'approved', 'Approving', `Approved — ${i.what} written to Jira`));
@@ -179,7 +184,7 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
     const card = el('section', 'card');
     card.dataset.lane = g.lane;
     const head = el('header', 'card-head');
-    head.append(el('h2', 'card-title', g.title));
+    head.append(el('h2', 'card-title', g.title.replace(/ · /g, '\u00a0· ')));
     if (g.revocations > 0) head.append(el('span', 'chip', `Sent back to probation ${g.revocations}×`));
     card.append(head, progressBar(g));
     if (said) log.set(g.lane, [said, ...(log.get(g.lane) ?? [])].slice(0, 3));
@@ -205,9 +210,9 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
     if (bulk) {
       const foot = el('footer', 'card-foot');
       const all = el('button', `btn ${takePrimary()} wide`, `Approve ${batch.length} held writes`);
-      armed(all, `bulk:${g.lane}`, `Approve ${batch.length} now`, 'confirm', all, () => {
+      armed(all, `bulk:${g.lane}`, `Approve ${batch.length} now`, 'confirm', foot, `Press again to write all ${batch.length} to Jira. This can't be undone.`, () => {
         const ids = batch.filter(i => !pending.has(i.id)).map(i => i.id); // 확정 순간에 다시 걸러 낸다
-        if (ids.length > 0) void act(`Approved ${ids.length} writes to Jira`, () => api.judgeMany(ids, 'approved'), g.lane);
+        if (ids.length > 0) void act(`Approved ${ids.length} writes to Jira`, () => api.judgeMany(ids, 'approved'), g.lane, batch.filter(i => ids.includes(i.id)).map(i => i.what).join('\n'));
       });
       const conflicts = g.items.filter(i => i.conflict).length;
       const over = g.items.filter(i => !i.conflict && !pending.has(i.id)).length - batch.length;
@@ -227,7 +232,7 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
     const cell = (cls: string, text: string, label: string) => { const td = el('td', cls, text); td.dataset.label = label; return td; };
     state.dataset.label = 'State';
     tr.append(cell('lane-name', g.title, 'Lane'), state, cell('num', String(g.approved), 'Approved'),
-      cell('num', g.state === 'autonomous' ? 'Reached' : `${toGo} more`, 'To autonomy'), cell('num', String(g.revocations), 'Resets'));
+      cell('num', g.state === 'autonomous' ? 'Reached' : `${toGo} more`, 'To autonomy'), cell('num', String(g.revocations), 'Sent back'));
     return tr;
   }
 
@@ -276,12 +281,12 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
       sec.append(el('h2', 'card-title', 'All lanes'));
       const table = el('table');
       const head = el('tr');
-      ['Lane', 'State', 'Approved', 'To autonomy', 'Resets'].forEach(h => head.append(el('th', undefined, h)));
+      ['Lane', 'State', 'Approved', 'To autonomy', 'Sent back'].forEach(h => head.append(el('th', undefined, h)));
       const thead = el('thead'); thead.append(head);
       const tbody = el('tbody'); s.lanes.forEach(g => tbody.append(laneRow(g)));
       table.append(thead, tbody);
       sec.append(table, el('p', 'foot-note',
-        'A lane is one agent, one kind of write, one project. It becomes autonomous once its approvals are reliably above 85% over at least 20 decisions. Resets count the times a lane was sent back to probation.'));
+        'A lane is one agent, one kind of write, one project. It becomes autonomous once its approvals are reliably above 85% over at least 20 decisions. Sent back counts the times a lane returned to probation.'));
       page.append(sec);
     }
     root.replaceChildren(page);
