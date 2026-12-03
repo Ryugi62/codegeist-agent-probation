@@ -32,7 +32,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 -app
 .btn.primary { background: var(--blue); color: #fff; }
 .btn.secondary { background: var(--bg); color: var(--sub); }
 .btn.tonal { background: var(--blue-weak); color: var(--blue); }
-.btn.danger { background: #fff; color: var(--red); box-shadow: inset 0 0 0 2px var(--red); }
+.btn.danger { background: #fff; color: var(--red); border: 2px solid var(--red); }
 .btn.wide { width: 100%; padding: 12px; min-height: 52px; font-size: 16px; }
 .btn:focus-visible, .issue-link:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 [aria-busy="true"] .btn { opacity: .5; pointer-events: none; }
