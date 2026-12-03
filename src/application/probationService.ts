@@ -1,6 +1,6 @@
 // application 계층 — 유스케이스. domain만 import, I/O는 포트로 받는다(SPEC 「관문 2」).
 import {
-  decide, recordVerdict, revoke, laneKey,
+  decide, recordVerdict, revoke, laneKey, approvalsToRelease, policyForKind, wilsonLowerBound,
   type WriteRequest, type WriteKind, type StandingDecision, type Ledger, type Policies, type Verdict,
 } from '../domain/probation.ts';
 
@@ -8,6 +8,7 @@ export interface WritePayload {
   body?: string;                        // comment
   fields?: Record<string, unknown>;     // field_edit · create
   transitionId?: string;                // transition
+  transitionName?: string;              // transition — 화면 표시용 목표 이름(선택)
   summary?: string;                     // create
 }
 export interface Draft { id: string; request: WriteRequest; payload: WritePayload; reason: string; createdAt: string; }
@@ -23,6 +24,13 @@ export interface Ports {
   agents: { isAgent(accountId: string): Promise<boolean> };
   clock: { now(): string; newId(): string };
 }
+
+export interface LaneView {
+  lane: string; agentId: string; kind: WriteKind; area: string; state: 'probation' | 'autonomous';
+  approved: number; rejected: number; lowerBound: number; toRelease: number; revocations: number; pending: number;
+}
+export interface Queue { drafts: Draft[]; lanes: LaneView[]; decisions: Record<string, StandingDecision>; }
+export const MAX_BATCH = 10;
 
 export interface WriteAsk { agentId: string; kind: WriteKind; area: string; issueKey: string; payload: WritePayload; }
 export interface WriteOutcome { status: 'applied' | 'drafted'; reason: string; draftId?: string; }
@@ -71,7 +79,7 @@ export class ProbationService {
     return 'revoked';
   }
 
-  async validateTransition(t: { accountId: string; area: string; issueKey: string; transitionId: string }):
+  async validateTransition(t: { accountId: string; area: string; issueKey: string; transitionId: string; transitionName?: string }):
     Promise<{ result: boolean; errorMessage?: string }> {
     if (!(await this.p.agents.isAgent(t.accountId))) return { result: true };
     const req: WriteRequest = {
@@ -80,11 +88,44 @@ export class ProbationService {
     };
     const d = await this.judge(req);
     if (d.action === 'apply') { await this.log(req, 'applied', d.reason); return { result: true }; }
-    const id = await this.hold(req, { transitionId: t.transitionId }, d.reason);
+    const id = await this.hold(req, { transitionId: t.transitionId, ...(t.transitionName ? { transitionName: t.transitionName } : {}) }, d.reason);
     return { result: false, errorMessage: `Agent on probation for ${laneKey(req)} (${d.reason}) — held as draft ${id} for human approval.` };
   }
 
   listDrafts(): Promise<Draft[]> { return this.p.drafts.list(); }
+
+  // 같은 칸 초안 ≤10건을 한 번에 판정 — 사람이 본 것만 기록(칸이 중간에 풀려도 건너뛰지 않음).
+  async judgeMany(draftIds: string[], verdict: Verdict): Promise<{ judged: number }> {
+    if (draftIds.length === 0) return { judged: 0 };
+    if (draftIds.length > MAX_BATCH) throw new Error(`batch must be at most ${MAX_BATCH} drafts`);
+    const drafts = await Promise.all(draftIds.map(id => this.p.drafts.get(id)));
+    if (drafts.some(d => !d)) throw new Error('draft not found in batch');
+    if (new Set(drafts.map(d => laneKey(d!.request))).size !== 1) throw new Error('batch must stay within one lane');
+    for (const id of draftIds) await this.judgeDraft(id, verdict);
+    return { judged: draftIds.length };
+  }
+
+  // 화면 1회 호출: 초안 + 칸 현황 + 초안이 가리키는 충돌 결정 원문.
+  async queue(): Promise<Queue> {
+    const [drafts, ledger] = await Promise.all([this.p.drafts.list(), this.p.ledger.load()]);
+    const keys = new Set([...Object.keys(ledger), ...drafts.map(d => laneKey(d.request))]);
+    const lanes: LaneView[] = [...keys].map(key => {
+      const [agentId, kind, area] = key.split('/') as [string, WriteKind, string];
+      const rec = ledger[key] ?? { approved: 0, rejected: 0, revocations: 0 };
+      const pol = policyForKind(this.policies, kind);
+      const toRelease = approvalsToRelease(rec, pol);
+      return {
+        lane: key, agentId, kind, area, state: toRelease === 0 ? 'autonomous' : 'probation',
+        approved: rec.approved, rejected: rec.rejected, revocations: rec.revocations, toRelease,
+        lowerBound: wilsonLowerBound(rec.approved, rec.approved + rec.rejected, pol.z),
+        pending: drafts.filter(d => laneKey(d.request) === key).length,
+      };
+    });
+    const decisions: Record<string, StandingDecision> = {};
+    for (const area of new Set(drafts.filter(d => d.reason.startsWith('conflict:')).map(d => d.request.area)))
+      for (const dec of await this.p.decisions.forArea(area)) decisions[dec.id] = dec;
+    return { drafts, lanes, decisions };
+  }
 
   private async judge(req: WriteRequest) {
     const [ledger, decisions] = await Promise.all([this.p.ledger.load(), this.p.decisions.forArea(req.area)]);

@@ -83,3 +83,15 @@ export function recordVerdict(
   const next = v === 'approved' ? { ...rec, approved: rec.approved + 1 } : { ...rec, rejected: rec.rejected + 1 };
   return { ...l, [laneKey(r)]: next };
 }
+
+// 자율까지 남은 연속 승인 수(이미 자율이면 0). 승인만 더하면 하한은 단조 증가하므로 첫 통과 지점을 찾는다.
+export function approvalsToRelease(rec: LaneRecord, policy: ReleasePolicy = DEFAULT_POLICY, cap = 10_000): number {
+  for (let k = 0; k <= cap; k++) {
+    const total = rec.approved + k + rec.rejected;
+    if (total >= policy.minVerdicts && wilsonLowerBound(rec.approved + k, total, policy.z) >= policy.minLowerBound) return k;
+  }
+  return Infinity;
+}
+
+export const policyForKind = (p: Policies | undefined, kind: WriteKind): ReleasePolicy =>
+  p?.byKind?.[kind] ?? p?.default ?? DEFAULT_POLICY;

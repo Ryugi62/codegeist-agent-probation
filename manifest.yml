@@ -42,6 +42,11 @@ modules:
           type: string
           required: false
           description: Workflow transition id for transition
+        transitionName:
+          title: Transition name
+          type: string
+          required: false
+          description: Target status name shown to the approver, for transition
         summary:
           title: Summary
           type: string
@@ -61,6 +66,12 @@ modules:
       name: Agent probation gate
       description: Blocks workflow transitions made by agent accounts whose lane is still on probation and holds them as drafts.
       function: validate-fn
+  jira:globalPage:
+    - key: approval-queue
+      title: Agent Probation
+      resource: approval
+      resolver:
+        function: resolver-fn
   trigger:
     - key: on-commented
       function: on-commented-fn
@@ -75,6 +86,9 @@ modules:
       handler: index.onCommented
     - key: resolver-fn
       handler: index.resolverHandler
+resources:
+  - key: approval
+    path: static/approval/dist
 app:
   runtime:
     name: nodejs22.x

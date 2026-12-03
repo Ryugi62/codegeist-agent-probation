@@ -26,4 +26,6 @@ export const onCommented = (event: Record<string, unknown>) => h.onCommented(eve
 const resolver = new Resolver();
 resolver.define('listDrafts', () => h.resolvers.listDrafts());
 resolver.define('judgeDraft', ({ payload }: { payload: unknown }) => h.resolvers.judgeDraft(payload as { draftId?: string; verdict?: string }));
+resolver.define('queue', () => h.resolvers.queue());
+resolver.define('judgeMany', ({ payload }: { payload: unknown }) => h.resolvers.judgeMany(payload as { draftIds?: unknown; verdict?: string }));
 export const resolverHandler = resolver.getDefinitions();
