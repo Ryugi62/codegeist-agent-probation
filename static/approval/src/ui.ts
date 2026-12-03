@@ -7,7 +7,12 @@ export interface ApprovalApi {
   judgeMany(draftIds: string[], verdict: 'approved' | 'rejected'): Promise<unknown>;
   openIssue?(issueKey: string): string | void; // 문자열을 돌려주면 결과 한 줄로 보인다(미리보기)
 }
+export interface MountOptions { undoMs?: number; }
 const MAX_BATCH = 10;
+const ARM_MS = 5000;      // 두 번 누름 확정 대기
+const ARM_GUARD_MS = 400; // 이 안의 연타는 확정으로 치지 않는다
+
+interface Pending { verb: string; deadline: number; timer: ReturnType<typeof setTimeout>; }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -15,49 +20,72 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   if (text !== undefined) e.textContent = text;
   return e;
 }
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const pct = (g: ScreenGroup) => (g.needed > 0 ? Math.min(100, Math.round((g.approved / g.needed) * 100)) : 100);
+const secsLeft = (p: Pending) => Math.max(1, Math.ceil((p.deadline - Date.now()) / 1000));
 
-export function mount(root: HTMLElement, api: ApprovalApi): { refresh(): Promise<void> } {
-  let busy = false;
-  let toast: { text: string; lane?: string; rejected?: boolean } | null = null;
+export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = {}): { refresh(): Promise<void> } {
+  const undoMs = opts.undoMs ?? 4000;
+  let chain: Promise<void> = Promise.resolve(); // 쓰기는 들어온 순서대로 하나씩 — 처리 중에 온 판정도 버리지 않는다
+  let result: { text: string; lane?: string } | null = null;
   let focusLane: string | undefined;
+  let last: Screen | undefined;
+  let order: string[] = [];                  // 칸 카드 순서를 판정 사이에 고정한다
+  const lastPct = new Map<string, number>(); // 진행 막대를 이전 값에서 움직인다
+  const pending = new Map<string, Pending>(); // 되돌리기 창 안의 단건 판정 — 다시 그려도 남는다
+  setInterval(() => root.querySelectorAll<HTMLElement>('[data-undo]').forEach(b => {
+    const p = pending.get(b.dataset.undo!); if (p) b.textContent = `Undo · ${secsLeft(p)}s`;
+  }), 250);
 
-  async function act(label: string, run: () => Promise<unknown>, lane?: string, rejected = false) {
-    if (busy) return;
-    busy = true;
-    root.setAttribute('aria-busy', 'true');
-    try { await run(); toast = { text: label, lane, rejected }; focusLane = lane; }
-    catch (e) { toast = { text: `Could not save: ${(e as Error).message}` }; }
-    busy = false;
-    root.removeAttribute('aria-busy');
-    await refresh();
+  function act(label: string, run: () => Promise<unknown>, lane?: string) {
+    chain = chain.then(async () => {
+      root.setAttribute('aria-busy', 'true');
+      try { await run(); result = { text: label, lane }; focusLane = lane; }
+      catch (e) { result = { text: `Could not save: ${(e as Error).message}. Nothing was written — try again.`, lane }; }
+      root.removeAttribute('aria-busy');
+      await refresh();
+    });
+    return chain;
   }
 
-  // 되돌릴 수 없는 쓰기(덮어쓰기·일괄 승인)는 두 번 눌러야 실행된다. 5초 뒤 원래대로.
-  function armed(btn: HTMLButtonElement, confirmText: string, run: () => void) {
+  // 되돌릴 수 없는 쓰기(덮어쓰기·일괄 승인)는 두 번 눌러야 실행된다.
+  function armed(btn: HTMLButtonElement, confirmText: string, cls: string, run: () => void) {
     const original = btn.textContent ?? '';
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let armedAt = 0;
     btn.addEventListener('click', () => {
-      if (btn.dataset.armed === 'true') { clearTimeout(timer); run(); return; }
-      btn.dataset.armed = 'true';
-      btn.classList.add('danger');
+      if (btn.dataset.armed === 'true') {
+        if (Date.now() - armedAt < ARM_GUARD_MS) return;
+        clearTimeout(timer); run(); return;
+      }
+      btn.dataset.armed = 'true'; armedAt = Date.now();
+      btn.classList.add(cls);
       btn.textContent = confirmText;
-      timer = setTimeout(() => { btn.dataset.armed = ''; btn.classList.remove('danger'); btn.textContent = original; }, 5000);
+      timer = setTimeout(() => { btn.dataset.armed = ''; btn.classList.remove(cls); btn.textContent = original; }, ARM_MS);
     });
   }
 
-  function afterText(s: Screen): string {
-    if (!toast) return '';
-    if (!toast.lane) return toast.text;
-    const l = s.lanes.find(x => x.lane === toast!.lane);
-    if (!l) return toast.text;
-    const now = l.state === 'autonomous' ? 'This lane is now autonomous.' : `${plural(l.needed - l.approved, "more approval")} to autonomy.`;
-    return `${toast.text}. ${toast.rejected ? 'A rejection raises the bar — ' : ''}${now}`;
+  // 단건 판정은 되돌리기 창을 두고 쓴다 — 그동안 행에는 「Undo」만 보이고 일괄 승인에서 빠진다.
+  function hold(i: ScreenItem, lane: string, verdict: 'approved' | 'rejected', verb: string, label: string) {
+    if (pending.has(i.id)) return;
+    const timer = setTimeout(() => {
+      pending.delete(i.id);
+      void act(label, () => api.judge(i.id, verdict), lane);
+    }, undoMs);
+    pending.set(i.id, { verb, deadline: Date.now() + undoMs, timer });
+    focusLane = lane;
+    redraw(`[data-undo="${CSS.escape(i.id)}"]`);
+  }
+  function undo(id: string) {
+    const p = pending.get(id); if (!p) return;
+    clearTimeout(p.timer); pending.delete(id);
+    redraw(`li.item[data-draft="${CSS.escape(id)}"] .btn`);
   }
 
-  function stat(value: string, label: string) {
-    const s = el('div', 'stat');
-    s.append(el('strong', 'stat-value', value), el('span', 'stat-label', label));
+  function stat(value: number, k: string, label: string, warn = false) {
+    const s = el('span', 'stat');
+    const v = el('strong', `stat-value${warn ? ' warn' : ''}`, String(value));
+    v.dataset.k = k;
+    s.append(v, ` ${label}`);
     return s;
   }
 
@@ -65,17 +93,22 @@ export function mount(root: HTMLElement, api: ApprovalApi): { refresh(): Promise
     const wrap = el('div', 'progress');
     const bar = el('div', `progress-bar ${g.state}`);
     const fill = el('div', 'progress-fill');
-    fill.style.width = `${g.needed > 0 ? Math.min(100, Math.round((g.approved / g.needed) * 100)) : 100}%`;
+    const to = pct(g);
+    const from = lastPct.get(g.lane) ?? to;
+    fill.style.width = `${from}%`;
+    if (from !== to) requestAnimationFrame(() => requestAnimationFrame(() => { fill.style.width = `${to}%`; }));
+    lastPct.set(g.lane, to);
     bar.append(fill);
     bar.setAttribute('role', 'progressbar');
     bar.setAttribute('aria-valuemin', '0');
     bar.setAttribute('aria-valuemax', String(g.needed));
     bar.setAttribute('aria-valuenow', String(g.approved));
+    bar.setAttribute('aria-label', g.progress);
     wrap.append(bar, el('p', 'progress-text', g.progress));
     return wrap;
   }
 
-  function item(i: ScreenItem, lane: string, solo: boolean) {
+  function item(i: ScreenItem, lane: string, main: string) {
     const row = el('li', `item${i.conflict ? ' conflict' : ''}`);
     row.dataset.draft = i.id;
     const body = el('div', 'item-body');
@@ -87,54 +120,76 @@ export function mount(root: HTMLElement, api: ApprovalApi): { refresh(): Promise
       link.addEventListener('click', ev => {
         ev.preventDefault();
         const msg = api.openIssue!(key);
-        if (msg) { toast = { text: msg }; void refresh(); }
+        if (msg) { result = { text: msg, lane }; redraw(); }
       });
       whatLine.append(i.what.slice(0, -key.length), link);
     } else whatLine.textContent = i.what;
     body.append(whatLine);
     if (i.preview) body.append(el('p', 'item-preview', i.preview));
     if (i.why) body.append(el('p', `item-why${i.conflict ? ' warn' : ''}`, i.why));
+    if (i.conflict) body.append(el('p', 'item-hint', 'Keeping the decision is the safe choice. It counts as a rejection, so this lane needs more approvals.'));
     const actions = el('div', 'item-actions');
+    const p = pending.get(i.id);
+    if (p) {
+      row.classList.add('pending');
+      const u = el('button', 'btn secondary', `Undo · ${secsLeft(p)}s`);
+      u.dataset.undo = i.id;
+      u.addEventListener('click', () => undo(i.id));
+      actions.append(el('span', 'pending-text', `${p.verb}…`), u);
+      row.append(body, actions);
+      return row;
+    }
     // 충돌 초안은 안전한 쪽(결정 유지 = 거절)이 주 버튼, 덮어쓰기는 두 번 눌러야 한다.
-    const main = solo ? 'primary' : 'tonal';
     const reject = el('button', `btn ${i.conflict ? main : 'secondary'}`, i.conflict ? 'Keep decision' : 'Reject');
-    const keptLabel = i.conflict ? `Kept the decision — ${i.what} was not written` : `Rejected — ${i.what} was not written`;
-    reject.addEventListener('click', () => act(keptLabel, () => api.judge(i.id, 'rejected'), lane, true));
+    reject.addEventListener('click', () => hold(i, lane, 'rejected', i.conflict ? 'Keeping the decision' : 'Rejecting',
+      `${i.conflict ? 'Kept the decision' : 'Rejected'} — ${i.what} was not written. That raises the bar for this lane`));
     const approve = el('button', `btn ${i.conflict ? 'secondary' : main}`, i.conflict ? 'Override' : 'Approve');
-    const decisionId = i.conflict ? i.why.match(/decision (\S+):/)?.[1] ?? 'the decision' : '';
-    const approveRun = () => act(i.conflict ? `Overrode ${decisionId} — ${i.what} written to Jira` : `Approved — ${i.what} written to Jira`,
-      () => api.judge(i.id, 'approved'), lane);
-    if (i.conflict) armed(approve, `Confirm — write despite ${decisionId}`, approveRun);
-    else approve.addEventListener('click', approveRun);
-    if (i.conflict) actions.append(approve, reject); else actions.append(reject, approve);
+    if (i.conflict) {
+      const decisionId = i.why.match(/decision (\S+):/)?.[1] ?? 'decision';
+      armed(approve, `Override ${decisionId}`, 'danger', () => void act(`Overrode ${decisionId} — ${i.what} written to Jira`,
+        () => api.judge(i.id, 'approved'), lane));
+      actions.append(approve, reject);
+    } else {
+      approve.addEventListener('click', () => hold(i, lane, 'approved', 'Approving', `Approved — ${i.what} written to Jira`));
+      actions.append(reject, approve);
+    }
     row.append(body, actions);
     return row;
   }
 
-  function group(g: ScreenGroup) {
+  function group(g: ScreenGroup, said: string, primaryLeft: { v: boolean }) {
     const card = el('section', 'card');
     card.dataset.lane = g.lane;
     const head = el('header', 'card-head');
     head.append(el('h2', 'card-title', g.title));
-    if (g.revocations > 0) head.append(el('span', 'chip', `Sent back ${plural(g.revocations, 'time')}`));
+    if (g.revocations > 0) head.append(el('span', 'chip', `Reset ${g.revocations}×`));
     card.append(head, progressBar(g));
-    if (g.note && g.items.length > 0) card.append(el('p', 'card-note', g.note));
-    const batch = g.items.filter(i => !i.conflict).slice(0, MAX_BATCH);
-    const solo = batch.length < 2;
+    if (said) {
+      const st = el('p', 'card-status', said);
+      st.setAttribute('role', 'status');
+      card.append(st);
+    }
     if (g.items.length === 0) {
       card.append(el('p', 'foot-note', 'Nothing else waiting in this lane.'));
       return card;
     }
+    const batch = g.items.filter(i => !i.conflict && !pending.has(i.id)).slice(0, MAX_BATCH);
+    const bulk = batch.length >= 2;
+    // 화면에 채운 파란 주 버튼은 하나만 — 맨 위 결정이 갖는다.
+    const takePrimary = () => { if (primaryLeft.v) { primaryLeft.v = false; return 'primary'; } return 'tonal'; };
+    const main = g.items.some(i => i.conflict) || !bulk ? takePrimary() : 'tonal';
     const list = el('ul', 'items');
-    g.items.forEach(i => list.append(item(i, g.lane, solo)));
+    g.items.forEach(i => list.append(item(i, g.lane, i.conflict || !bulk ? main : 'tonal')));
     card.append(list);
-    if (!solo) {
+    if (bulk) {
       const foot = el('footer', 'card-foot');
-      const all = el('button', 'btn primary wide', `Approve ${batch.length} held writes`);
-      armed(all, `Confirm — write ${batch.length} to Jira`, () => act(`Approved ${batch.length} writes in ${g.title}`,
-        () => api.judgeMany(batch.map(i => i.id), 'approved'), g.lane));
-      const note = g.items.length > batch.length ? 'Conflicts are left for you to check one by one.' : 'Each one is written to Jira and counted toward autonomy.';
-      foot.append(all, el('p', 'foot-note', note));
+      const all = el('button', `btn ${takePrimary()} wide`, `Approve ${batch.length} held writes`);
+      armed(all, `Approve ${batch.length} now`, 'confirm', () => {
+        const ids = batch.filter(i => !pending.has(i.id)).map(i => i.id); // 확정 순간에 다시 걸러 낸다
+        if (ids.length > 0) void act(`Approved ${ids.length} writes to Jira`, () => api.judgeMany(ids, 'approved'), g.lane);
+      });
+      const left = g.items.length - batch.length;
+      foot.append(all, el('p', 'foot-note', left > 0 ? `${left} not included — decide those one by one.` : 'Each one is written to Jira and counts toward autonomy.'));
       card.append(foot);
     }
     return card;
@@ -148,13 +203,75 @@ export function mount(root: HTMLElement, api: ApprovalApi): { refresh(): Promise
     const cell = (cls: string, text: string, label: string) => { const td = el('td', cls, text); td.dataset.label = label; return td; };
     state.dataset.label = 'State';
     tr.append(cell('lane-name', g.title, 'Lane'), state, cell('num', String(g.approved), 'Approved'),
-      cell('num', g.state === 'autonomous' ? 'Reached' : `${toGo} more`, 'To autonomy'), cell('num', String(g.revocations), 'Sent back'));
+      cell('num', g.state === 'autonomous' ? 'Reached' : `${toGo} more`, 'To autonomy'), cell('num', String(g.revocations), 'Resets'));
     return tr;
   }
 
+  // 마지막 화면 모델로 다시 그린다(서버를 부르지 않는다). focusSel이 있으면 그 요소로 포커스.
+  function redraw(focusSel?: string) {
+    const s = last; if (!s) return;
+    const said = result?.text ?? '';
+    const saidLane = result?.lane;
+    result = null;
+
+    const page = el('main', 'page');
+    const top = el('header', 'top');
+    top.append(el('h1', 'title', 'Agent Probation'),
+      el('p', 'lead', 'Agent writes wait here. Approving writes to Jira; a rejection raises the bar for autonomy.'));
+    const stats = el('p', 'stats');
+    stats.append(stat(s.waiting, 'waiting', 'waiting'));
+    if (s.conflicts > 0) stats.append(' · ', stat(s.conflicts, 'conflicts', s.conflicts === 1 ? 'of them conflicts with a decision' : 'of them conflict with decisions', true));
+    top.append(stats);
+    page.append(top);
+    if (said && !saidLane) { const st = el('p', 'page-status', said); st.setAttribute('role', 'status'); page.append(st); }
+
+    if (s.empty) {
+      const box = el('div', 'empty');
+      box.append(el('p', 'empty-mark', '✓'), el('p', 'empty-text', s.empty));
+      const again = el('button', 'btn secondary', 'Check again');
+      again.addEventListener('click', () => { focusLane = undefined; void act('Checked — still nothing waiting', async () => undefined); });
+      box.append(again);
+      page.append(box);
+    }
+    // 방금 판정한 칸은 대기가 0이 돼도 카드가 남고, 칸 카드 순서는 판정 사이에 바뀌지 않는다.
+    const shown = [...s.groups];
+    const kept = focusLane && !shown.some(g => g.lane === focusLane) ? s.lanes.find(l => l.lane === focusLane) : undefined;
+    if (kept) shown.push(kept);
+    const rank = (lane: string) => { const i = order.indexOf(lane); return i < 0 ? Number.MAX_SAFE_INTEGER : i; };
+    shown.sort((a, b) => rank(a.lane) - rank(b.lane));
+    order = shown.map(g => g.lane).concat(order.filter(l => !shown.some(g => g.lane === l)));
+    const primaryLeft = { v: true };
+    shown.forEach(g => page.append(group(g, g.lane === saidLane ? said : '', primaryLeft)));
+
+    if (s.lanes.length > 0) {
+      const sec = el('section', 'card lanes');
+      sec.append(el('h2', 'card-title', 'All lanes'));
+      const table = el('table');
+      const head = el('tr');
+      ['Lane', 'State', 'Approved', 'To autonomy', 'Resets'].forEach(h => head.append(el('th', undefined, h)));
+      const thead = el('thead'); thead.append(head);
+      const tbody = el('tbody'); s.lanes.forEach(g => tbody.append(laneRow(g)));
+      table.append(thead, tbody);
+      sec.append(table, el('p', 'foot-note',
+        'A lane is one agent, one kind of write, one project. It becomes autonomous once its approvals are reliably above 85% over at least 20 decisions. Resets count the times a lane was sent back to probation.'));
+      page.append(sec);
+    }
+    root.replaceChildren(page);
+
+    if (focusSel) { root.querySelector<HTMLElement>(focusSel)?.focus({ preventScroll: true }); return; }
+    // 판정 뒤: 결과 한 줄을 화면 안으로, 포커스는 다음 초안의 안전한 버튼으로.
+    if (focusLane !== undefined) {
+      const card = root.querySelector<HTMLElement>(`section.card[data-lane="${CSS.escape(focusLane)}"]`);
+      (s.empty ? root.querySelector<HTMLElement>('.empty') : card?.querySelector<HTMLElement>('.card-status'))
+        ?.scrollIntoView({ block: 'nearest' });
+      const next = card?.querySelector<HTMLElement>('.item:not(.pending) .btn:not(.secondary)')
+        ?? root.querySelector<HTMLElement>('.item:not(.pending) .btn:not(.secondary)') ?? root.querySelector<HTMLElement>('.empty .btn');
+      next?.focus({ preventScroll: true });
+    }
+  }
+
   async function refresh() {
-    let s: Screen;
-    try { s = await api.screen(); } catch (e) {
+    try { last = await api.screen(); } catch (e) {
       const box = el('div', 'error');
       box.append(el('p', 'empty-text', `Could not load the queue: ${(e as Error).message}`));
       const retry = el('button', 'btn secondary', 'Try again');
@@ -163,53 +280,10 @@ export function mount(root: HTMLElement, api: ApprovalApi): { refresh(): Promise
       root.replaceChildren(box);
       return;
     }
-    const page = el('main', 'page');
-    const top = el('header', 'top');
-    top.append(el('h1', 'title', 'Agent Probation'),
-      el('p', 'lead', 'Agent writes wait here until a lane earns autonomy from your approvals.'));
-    const stats = el('div', 'stats');
-    const c = stat(String(s.conflicts), s.conflicts === 1 ? 'conflicts with a decision' : 'conflict with decisions');
-    if (s.conflicts > 0) c.classList.add('warn');
-    stats.append(c, stat(String(s.waiting), s.waiting === 1 ? 'write waiting' : 'writes waiting'));
-    top.append(stats);
-    page.append(top);
-    const said = afterText(s);
-    toast = null;
-    if (s.empty) {
-      const box = el('div', 'empty');
-      box.append(el('p', 'empty-mark', '✓'), el('p', 'empty-text', s.empty));
-      const again = el('button', 'btn secondary', 'Check again');
-      again.addEventListener('click', () => { focusLane = undefined; void act('Queue checked — still nothing waiting', async () => undefined); });
-      box.append(again);
-      page.append(box);
-    }
-    s.groups.forEach(g => page.append(group(g)));
-    // 방금 판정한 칸의 마지막 초안이 빠져도 카드는 남겨 남은 승인 변화를 보여 준다.
-    const kept = focusLane && !s.empty && !s.groups.some(g => g.lane === focusLane) ? s.lanes.find(l => l.lane === focusLane) : undefined;
-    if (kept) page.append(group(kept));
-    if (s.lanes.length > 0) {
-      const sec = el('section', 'card lanes');
-      sec.append(el('h2', 'card-title', 'All lanes'));
-      const table = el('table');
-      const head = el('tr');
-      ['Lane', 'State', 'Approved', 'To autonomy', 'Sent back'].forEach(h => head.append(el('th', undefined, h)));
-      const thead = el('thead'); thead.append(head);
-      const tbody = el('tbody'); s.lanes.forEach(g => tbody.append(laneRow(g)));
-      table.append(thead, tbody);
-      sec.append(table, el('p', 'foot-note', 'A lane = one agent × one write kind × one project. Autonomy needs a 95% Wilson lower bound on approvals ≥ 0.85 over at least 20 decisions.'));
-      page.append(sec);
-    }
-    const live = el('p', `toast${said ? ' show' : ''}`, said);
-    live.setAttribute('role', 'status');
-    page.append(live);
-    root.replaceChildren(page);
-    if (said) setTimeout(() => live.classList.remove('show'), 6000);
-    // 판정 뒤 포커스를 다음 초안(같은 칸 먼저)으로 — 다시 그려도 키보드 위치를 잃지 않는다.
-    if (focusLane !== undefined) {
-      const next = root.querySelector<HTMLElement>(`section.card[data-lane="${CSS.escape(focusLane)}"] .item .btn`)
-        ?? root.querySelector<HTMLElement>('.item .btn') ?? root.querySelector<HTMLElement>('.empty .btn');
-      next?.focus({ preventScroll: true });
-    }
+    // 이미 처리된 초안의 대기는 버린다(다른 곳에서 판정된 경우).
+    const live = new Set(last.groups.flatMap(g => g.items.map(i => i.id)));
+    for (const [id, p] of pending) if (!live.has(id)) { clearTimeout(p.timer); pending.delete(id); }
+    redraw();
   }
 
   void refresh();

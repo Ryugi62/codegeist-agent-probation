@@ -7,7 +7,8 @@
     "typecheck": "tsc -p .",
     "manifest": "node scripts/validate-manifest.cjs",
     "check": "npm run typecheck && npm run manifest && npm run ui && npm test",
-    "ui": "node scripts/build-ui.mjs"
+    "ui": "node scripts/build-ui.mjs",
+    "e2e": "npm run ui && python3 test/ui_preview_test.py"
   },
   "engines": {
     "node": ">=22.18"
