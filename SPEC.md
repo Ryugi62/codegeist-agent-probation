@@ -113,6 +113,8 @@ UX 검수 1차(3명, 62·63·72 · 막힘 0) 반영 규칙:
   - G 초안(PAY) / W PAY 권한 없는 사람이 승인 / T 거부(`not allowed`) · Jira 쓰기 0. W PAY 권한자 승인 / T 쓰기 1.
 - D8 에이전트 등록: 관리자 화면 리졸버 `registerAgent`(Jira `ADMINISTER` 권한자만)·`listAgents`. 같은 id 재등록은 1번으로.
   - G 미등록 계정 bot-new / W 워크플로 전환 / T 통과(사람 취급). W 관리자가 bot-new 등록 후 전환 / T 수습으로 막힘.
+- D11 결정 등록(레드팀 ③ⓒ, 2026-12-06): 관리자 리졸버 `registerDecision`·`removeDecision`(`ADMINISTER`만)·`listDecisions`, 키 `decisions:<area>`(충돌 판정이 읽는 곳과 같음). 입력 검증 = 종류 4개 안·조건 문자열 값 ≥1·규칙 문구 필수, 같은 id는 덮어쓰기.
+  - G 자율 칸(bot-a×transition×PAY 승인 200) · 상태 Won't Fix / W 관리자가 WF-1 등록 후 전환 요청 / T 초안 `conflict:WF-1` · Jira 쓰기 0 · 칸 승인 0·회수 1. 대조: 등록 없으면 같은 요청은 반영.
 - ~~남은 한계(D7)~~ → 관문 4-선행 b에서 닫음.
 
 ## 관문 4-선행 b — 칸 신원은 호출 문맥에서 (2026-12-06, 증거표 독립 판정 D7)

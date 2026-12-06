@@ -1,5 +1,5 @@
 // Forge 모듈 입력(Rovo 액션·워크플로 검증기·이벤트 트리거·리졸버) ↔ 유스케이스 변환. Forge SDK는 모른다.
-import type { WriteKind, Verdict } from '../domain/probation.ts';
+import type { WriteKind, Verdict, StandingDecision } from '../domain/probation.ts';
 import type { ProbationService } from '../application/probationService.ts';
 import { toScreen } from './approvalView.ts';
 
@@ -21,7 +21,23 @@ export interface Access {
   isAdmin(accountId: string): Promise<boolean>;
 }
 export interface AgentRegistry { list(): Promise<string[]>; add(accountId: string): Promise<void>; }
+export interface DecisionRegistry {
+  list(area: string): Promise<StandingDecision[]>;
+  put(d: StandingDecision): Promise<void>;
+  remove(area: string, id: string): Promise<void>;
+}
 export interface CallerContext { accountId?: string; }
+
+// 증거표 D11: 관리자 입력을 도메인 결정으로 — 종류는 KINDS 안·조건은 문자열 값 ≥1·규칙 문구 필수.
+function decisionOf(p: Record<string, unknown>): StandingDecision {
+  const id = need(p.id, 'id'); const area = need(p.area, 'area');
+  const rule = typeof p.rule === 'string' && p.rule.trim() ? p.rule : (() => { throw new Error('missing rule'); })();
+  const kinds = p.kinds;
+  if (!Array.isArray(kinds) || kinds.length === 0 || kinds.some(k => !KINDS.includes(k as WriteKind))) throw new Error('bad kinds (comment|field_edit|transition|create)');
+  const when = p.when as Record<string, unknown> | undefined;
+  if (!when || typeof when !== 'object' || Object.keys(when).length === 0 || Object.values(when).some(v => typeof v !== 'string')) throw new Error('bad when (string values, at least one)');
+  return { id, area, kinds: kinds as WriteKind[], when: when as Record<string, string>, rule };
+}
 
 // 증거표 D7: 신원은 액션 입력(모델이 뽑은 값 — 환각·사칭 가능)이 아니라 Forge가 넘기는 호출 문맥에서만 읽는다.
 export function callerOf(context: unknown): CallerContext {
@@ -30,7 +46,11 @@ export function callerOf(context: unknown): CallerContext {
   return { accountId: pick(c.accountId) ?? pick(c.principal?.accountId) };
 }
 
-export function makeHandlers(svc: ProbationService, access: Access, registry: AgentRegistry) {
+export function makeHandlers(svc: ProbationService, access: Access, registry: AgentRegistry, decisions?: DecisionRegistry) {
+  async function mustAdmin(ctx: CallerContext | undefined, what: string) {
+    if (!ctx?.accountId || !(await access.isAdmin(ctx.accountId))) throw new Error(`not allowed to ${what} (Jira admin only)`);
+  }
+  const needDecisions = () => { if (!decisions) throw new Error('decision registry not wired'); return decisions; };
   async function mustJudge(ctx: CallerContext | undefined, draftIds: string[]) {
     const who = ctx?.accountId;
     const drafts = await svc.listDrafts();
@@ -99,6 +119,18 @@ export function makeHandlers(svc: ProbationService, access: Access, registry: Ag
         if (!ctx?.accountId || !(await access.isAdmin(ctx.accountId))) throw new Error('not allowed to register agents (Jira admin only)');
         await registry.add(id);
         return { registered: id };
+      },
+      listDecisions: (p: { area?: unknown }) => needDecisions().list(need(p?.area, 'area')),
+      async registerDecision(p: Record<string, unknown>, ctx?: CallerContext) {
+        await mustAdmin(ctx, 'register decisions');
+        const d = decisionOf(p ?? {});
+        await needDecisions().put(d);
+        return { registered: d.id };
+      },
+      async removeDecision(p: { area?: unknown; id?: unknown }, ctx?: CallerContext) {
+        await mustAdmin(ctx, 'remove decisions');
+        await needDecisions().remove(need(p?.area, 'area'), need(p?.id, 'id'));
+        return { removed: p.id };
       },
     },
   };

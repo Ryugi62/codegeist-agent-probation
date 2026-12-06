@@ -55,3 +55,18 @@ export function makeAgentRegistry(kv: KeyValue) {
     },
   };
 }
+
+// 서 있는 결정 등록(증거표 D11, 레드팀 ③ⓒ) — 관리자 화면이 쓴다. 키 = decisions:<area>(makeKvPorts.decisions.forArea가 읽는 곳과 같다).
+// 같은 id는 덮어쓴다(규칙 문구 수정). 해제는 id로.
+export function makeDecisionRegistry(kv: KeyValue) {
+  const list = async (area: string) => ((await kv.get(`decisions:${area}`)) as StandingDecision[] | undefined) ?? [];
+  return {
+    list,
+    async put(d: StandingDecision) {
+      await kv.set(`decisions:${d.area}`, [...(await list(d.area)).filter(x => x.id !== d.id), d]);
+    },
+    async remove(area: string, id: string) {
+      await kv.set(`decisions:${area}`, (await list(area)).filter(x => x.id !== id));
+    },
+  };
+}
