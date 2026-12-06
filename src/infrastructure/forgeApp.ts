@@ -4,6 +4,7 @@ import { kvs } from '@forge/kvs';
 import Resolver from '@forge/resolver';
 import { randomUUID } from 'node:crypto';
 import { ProbationService } from '../application/probationService.ts';
+import { RECOMMENDED_POLICIES } from '../domain/probation.ts';
 import { makeJiraPort } from '../adapters/jiraRest.ts';
 import { makeKvPorts, makeAgentRegistry, makeDecisionRegistry } from '../adapters/kvStores.ts';
 import { makeHandlers } from '../adapters/forgeHandlers.ts';
@@ -16,7 +17,7 @@ const service = new ProbationService({
     ...(init?.body ? { body: init.body } : {}),
   })),
   clock: { now: () => new Date().toISOString(), newId: () => randomUUID() },
-});
+}, RECOMMENDED_POLICIES);
 const kvAdapter = { get: (k: string) => kvs.get(k), set: (k: string, v: unknown) => kvs.set(k, v as any), delete: (k: string) => kvs.delete(k) };
 // 승인자 권한(D6): 판정을 누른 사람 신분(asUser)으로 Jira mypermissions를 묻는다 — 앱 권한(asApp)으로 판단하지 않는다.
 async function hasPermission(projectKey: string | undefined, permission: string): Promise<boolean> {

@@ -1,6 +1,7 @@
 # Agent Probation — AI agents earn write autonomy in Jira, one lane at a time
 
-Codegeist 2026 entry (Atlassian Forge). Every write an AI agent makes in Jira starts as a **draft** a human approves.
+Codegeist 2026 entry (Atlassian Forge). Every write an AI agent makes in Jira starts as a **draft** a human approves
+(comments, the lowest-risk kind, are spot-checked 1 in 5 by default — see below).
 Approvals are counted per **lane** = *calling account × write kind × project*. When a lane's approval record is strong
 enough (Wilson lower bound ≥ 0.85, at least 20 verdicts — 22 straight approvals), that lane — and only that lane —
 writes directly. A rejection, or a write that conflicts with a standing decision (e.g. "don't reopen Won't Fix issues"),
@@ -11,7 +12,7 @@ sends the lane back to probation and resets its record.
 ## Status (honest)
 | Item | State |
 |---|---|
-| Domain + application + Forge adapters | done — `npm test` 84/84, `npm run e2e` 51 checks, `@forge/manifest` validation passes, `tsc` 0 errors |
+| Domain + application + Forge adapters | done — `npm test` 95/95, `npm run e2e` 51 checks, `@forge/manifest` validation passes, `tsc` 0 errors |
 | Forge modules | Rovo action + `rovo:mcp` tool · Jira workflow validator · issue comment trigger · Forge KVS storage · Custom UI approval page |
 | Live install on an Atlassian site | **not yet** — `app.id` in `manifest.yml` is a placeholder until `forge register` |
 | Demo video | not yet |
@@ -23,8 +24,13 @@ sends the lane back to probation and resets its record.
 - The lane identity is the **calling account from the Forge invocation context**, never an input field — an agent cannot claim another lane's autonomy. Give each agent its own service account to track agents separately.
 
 ## Why these defaults (data in `data/`)
-- `data/agent-write-gate-blocks-2026-11-26.tsv` — 86 days of running coding agents behind 36 standing rules: **2,373** agent writes that were *allowed by permissions* were still blocked by a team rule; the top 5 rule kinds account for **61%**. That is why risky kinds can start with a stricter bound (0.95 → 73 approvals).
-- `data/apache-wontfix-counts-2026-11-25.tsv` — public Apache / jira.atlassian.com issue history: **49,805** issues were Won't Fix at some point, **4,748** were reopened after it. Writes that collide with a standing decision are common, so conflicts revoke autonomy.
+- Design motivation only (not evidence for the defaults): `data/agent-write-gate-blocks-2026-11-26.tsv` is one person's
+  coding-agent setup, not a Jira team — over 86 days, 2,373 agent actions that permissions allowed were stopped by 36
+  standing rules, and 5 rule kinds made up 61%. It is why the rule is per *kind*; it says nothing about Jira rates.
+- `data/apache-wontfix-counts-2026-11-25.tsv` — public Apache Jira: **49,805** issues were Won't Fix at some point and
+  **4,748** were reopened after it. Reopening is usually *not* a reversal of the decision: only **1,293 (27%)** of those
+  ended Fixed/Done/Implemented/Resolved, while **2,625 (55%)** went back to Won't Fix. A write against a standing decision
+  is mostly the decision holding — that is why a conflict always waits for a human, even in an autonomous lane.
 - `data/flink-jira-bot-reverts-2026-12-06.tsv` — **a real Jira team's automation account.** The Apache Flink project ran
   `flink-jira-bot` on issues.apache.org (2021-04 → 2023-10). Of its **6,279** writes, humans later undid **713 (11.4%)**,
   and the rate depends on the *kind* of write: lowering priority 4.7% · unassigning people 7.9% (counted only when the
@@ -35,15 +41,25 @@ sends the lane back to probation and resets its record.
   | Lanes | Writes that waited for a human | Written autonomously | Undone writes stopped as drafts | Slipped through |
   |---|---|---|---|---|
   | none (the bot as it ran) | 0 | 6,279 | 0 of 713 | 713 |
+  | *baseline: workflow condition forbidding the bot's close* | 0 (405 closes never written) | 5,874 | 404 (56.7%) | 309 |
   | one lane for the whole bot | 5,590 (89%) | 689 | 688 (96.5%) | 25 |
   | **per write kind (this app)** | **4,090 (65%)** | **2,189** | **649 (91.0%)** | **64** |
+  | per write kind, field edits spot-checked 1 in 5 | 1,580 (25%) | 4,699 | 471 (66.1%) | 242 |
 
+  **The honest value is the gap over the baseline, not 91%.** Forbidding one kind is free and stops 404 undone writes —
+  but only if you knew *in advance* that auto-close would go bad (here it was rolled back months later). Per-kind lanes
+  need no such foresight and stop **245 more** undone writes (priority drops, unassigns), at **3,685 extra reviews —
+  about 15 reviews per extra write stopped**. Those 245 are low-harm writes, so for kinds like these the cost is real.
+  Spot-checking field edits 1 in 5 cuts reviews by 61% but stops only 67 more than the baseline (17.5 reviews each) —
+  worse per review, so field edits stay fully reviewed and only comments are spot-checked by default
+  (`RECOMMENDED_POLICIES` in `src/domain/probation.ts`; a spot-checked write that is undone later counts as a rejection).
   Per-kind lanes let the bot earn **3.2× more autonomous writes** than one shared lane, for 5.5 points less catch.
   In every lane setup the auto-close kind was never released (0 of 405 written autonomously), each slipped write sent
   its lane back to probation (64 revocations). Reproduce: `node scripts/analysis/bot-reverts.ts data/flink-jira-bot-changes-2026-12-06.jsonl flink-jira-bot`
   (raw changelog from the public REST API; people replaced by h1…h1102).
 - `test/data.test.ts` checks that these files add up to the numbers above.
-- Limits: the 2,373 log comes from one person's coding-agent setup, not a Jira team. `flink-jira-bot` is a rule-based bot,
+- Limits: every replay number comes from one bot in one project (a single path — treat it as provisional until more
+  bots are replayed). `flink-jira-bot` is a rule-based bot,
   not an LLM agent. The replay assumes a reviewer would have rejected exactly the drafts that were undone later in
   reality — the 394-issue rollback was a policy decision taken months after the writes, so a real reviewer might not
   have rejected those closes one by one. Without the 394 bulk-rollback writes, per-kind lanes still stop 255 of 319

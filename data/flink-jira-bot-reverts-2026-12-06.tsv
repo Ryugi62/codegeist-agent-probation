@@ -7,9 +7,11 @@ TOTAL	6279	713	11.4	-	-	-	-
 
 scenario	writes	drafted	applied	reverted_total	caught_as_draft	escaped	revocations	caught_pct
 no_gate	6279	0	6279	713	0	713	0	0.0
+block_close_kind(workflow_condition)	6279	0	5874	713	404	309	0	56.7
 one_lane_for_the_bot	6279	5590	689	713	688	25	25	96.5
 product_kinds(field_edit|transition)	6279	4090	2189	713	649	64	64	91.0
 per_field(priority|status|assignee)	6279	4049	2230	713	648	65	65	90.9
+product_kinds+field_edit_spot_check_1in5	6279	1580	4699	713	471	242	0	66.1
 
 scenario	kind	writes	applied_autonomously	escaped
 one_lane_for_the_bot	priority-down	4868	689	25
@@ -21,4 +23,8 @@ product_kinds(field_edit|transition)	unassign	1006	358	5
 per_field(priority|status|assignee)	priority-down	4868	1857	60
 per_field(priority|status|assignee)	close	405	0	0
 per_field(priority|status|assignee)	unassign	1006	373	5
+product_kinds+field_edit_spot_check_1in5	priority-down	4868	3895	184
+product_kinds+field_edit_spot_check_1in5	close	405	0	0
+product_kinds+field_edit_spot_check_1in5	unassign	1006	804	58
+# block_close_kind = a workflow condition forbidding the bot's close transition (405 never written, 0 reviews) — chosen with hindsight: it needs to know in advance which kind goes bad.
 # replay rule: src/domain/probation.ts (Wilson lower bound >= 0.85, >= 20 verdicts). Assumes a reviewer rejects exactly the drafts later reverted in reality.

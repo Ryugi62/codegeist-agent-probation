@@ -1,4 +1,4 @@
-import { decide, recordVerdict, emptyLedger, type Ledger, type WriteRequest } from "../../src/domain/probation.ts";
+import { decide, recordVerdict, emptyLedger, DEFAULT_POLICY, type Ledger, type WriteRequest, type ReleasePolicy } from "../../src/domain/probation.ts";
 
 // Pure analysis: of an automation account's Jira writes, how many did a human undo later? (per write kind)
 export type ChangeEvent = { author: string; created: string; field: string; from: string | null; to: string | null };
@@ -98,7 +98,9 @@ export function botWrites(issues: Issue[], bot: string): BotWrite[] {
  * Simplification (stated in the README): a human reviewing a draft rejects exactly the writes that were
  * later reverted in reality; a reverted autonomous write is detected at write time and revokes the lane.
  */
-export function replay(writes: BotWrite[], laneOf: (k: WriteKind) => string): ReplayResult {
+export function replay(
+  writes: BotWrite[], laneOf: (k: WriteKind) => string, policyOf: (k: WriteKind) => ReleasePolicy = () => DEFAULT_POLICY,
+): ReplayResult {
   let ledger: Ledger = emptyLedger();
   const z = () => ({ writes: 0, applied: 0, escaped: 0 });
   const r: ReplayResult = {
@@ -110,11 +112,22 @@ export function replay(writes: BotWrite[], laneOf: (k: WriteKind) => string): Re
     const req: WriteRequest = { agentId: "bot", kind: "field_edit", area: laneOf(w.kind), issueKey: "-", target: {} };
     const k = r.byKind[w.kind];
     k.writes++;
-    const d = decide(ledger, req, []);
+    const policies = { default: policyOf(w.kind) };
+    const d = decide(ledger, req, [], policies);
     if (d.action === "draft") {
       r.drafted++;
       if (w.reverted) r.caught++;
-      ledger = recordVerdict(d.ledger, req, w.reverted ? "rejected" : "approved");
+      ledger = recordVerdict(d.ledger, req, w.reverted ? "rejected" : "approved", policies);
+    } else if (d.reason === "spot-check") {
+      // applied unreviewed while still on probation: a later undo lands as a rejection on the probation record
+      r.applied++;
+      k.applied++;
+      ledger = d.ledger;
+      if (w.reverted) {
+        r.escaped++;
+        k.escaped++;
+        ledger = recordVerdict(ledger, req, "rejected", policies);
+      }
     } else {
       r.applied++;
       k.applied++;
@@ -122,9 +135,19 @@ export function replay(writes: BotWrite[], laneOf: (k: WriteKind) => string): Re
         r.escaped++;
         k.escaped++;
         r.revocations++;
-        ledger = recordVerdict(d.ledger, req, "rejected");
+        ledger = recordVerdict(d.ledger, req, "rejected", policies);
       }
     }
   }
   return r;
+}
+
+/** Baseline (red team ②): a workflow condition that forbids one write kind for the bot outright — no reviews, never written. */
+export function blockKind(writes: BotWrite[], blocked: WriteKind) {
+  const b = writes.filter((w) => w.kind === blocked);
+  const rest = writes.filter((w) => w.kind !== blocked);
+  return {
+    drafted: 0, blocked: b.length, applied: rest.length,
+    caught: b.filter((w) => w.reverted).length, escaped: rest.filter((w) => w.reverted).length,
+  };
 }

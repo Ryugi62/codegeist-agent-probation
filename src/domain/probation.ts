@@ -19,16 +19,25 @@ export interface StandingDecision {
   rule: string;
 }
 
-export interface ReleasePolicy { z: number; minLowerBound: number; minVerdicts: number; }
+export interface ReleasePolicy {
+  z: number; minLowerBound: number; minVerdicts: number;
+  /** 표본 검토: 수습 칸에서 N건 중 1건만 초안(첫 건 포함), 나머지는 반영. 없거나 1이면 전부 초안. 낮은 위험 종류용(D13). */
+  spotCheckEvery?: number;
+}
 export interface Policies { default: ReleasePolicy; byKind?: Partial<Record<WriteKind, ReleasePolicy>>; }
 
-export interface LaneRecord { approved: number; rejected: number; revocations: number; }
+export interface LaneRecord { approved: number; rejected: number; revocations: number; seen?: number; }
 export type Ledger = Readonly<Record<string, LaneRecord>>;
 
 export interface Decision { action: 'apply' | 'draft'; reason: string; ledger: Ledger; }
 
 export const DEFAULT_POLICY: ReleasePolicy = { z: 1.96, minLowerBound: 0.85, minVerdicts: 20 };
 const DEFAULT_POLICIES: Policies = { default: DEFAULT_POLICY };
+// 설치 앱 기본값: 댓글(덧붙이기만·지우면 끝)은 5건 중 1건 표본 검토, 필드 수정·전환·생성은 전부 검토.
+export const RECOMMENDED_POLICIES: Policies = {
+  default: DEFAULT_POLICY,
+  byKind: { comment: { ...DEFAULT_POLICY, spotCheckEvery: 5 } },
+};
 const EMPTY: LaneRecord = { approved: 0, rejected: 0, revocations: 0 };
 
 export function wilsonLowerBound(approved: number, total: number, z = 1.96): number {
@@ -72,7 +81,14 @@ export function decide(
   const conflict = findConflict(r, decisions);
   if (conflict) return { action: 'draft', reason: `conflict:${conflict.id}`, ledger: revoke(l, r) };
   if (isAutonomous(l, r, policies)) return { action: 'apply', reason: 'autonomous', ledger: l };
-  return { action: 'draft', reason: 'probation', ledger: l };
+  const every = policyFor(policies, r.kind).spotCheckEvery ?? 1;
+  if (every <= 1) return { action: 'draft', reason: 'probation', ledger: l };
+  const rec = lane(l, r);
+  const seen = rec.seen ?? 0;
+  const next = { ...l, [laneKey(r)]: { ...rec, seen: seen + 1 } };
+  return seen % every === 0
+    ? { action: 'draft', reason: 'probation', ledger: next }
+    : { action: 'apply', reason: 'spot-check', ledger: next };
 }
 
 export function recordVerdict(
