@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeJiraPort, type RequestJira } from '../src/adapters/jiraRest.ts';
-import { makeKvPorts, type KeyValue } from '../src/adapters/kvStores.ts';
+import { makeKvPorts, makeAgentRegistry, type KeyValue } from '../src/adapters/kvStores.ts';
 import { makeHandlers } from '../src/adapters/forgeHandlers.ts';
 import { ProbationService } from '../src/application/probationService.ts';
 import type { WriteRequest } from '../src/domain/probation.ts';
@@ -75,7 +75,12 @@ function wired(status = 'Open') {
   const j = fakeJira(status);
   let n = 0;
   const svc = new ProbationService({ ...makeKvPorts(kv), jira: makeJiraPort(j.rq), clock: { now: () => 't', newId: () => `d${++n}` } });
-  return { h: makeHandlers(svc), j, kv };
+  const h = makeHandlers(svc, { canJudge: async () => true, isAdmin: async () => true }, makeAgentRegistry(kv));
+  // 기존 시험은 승인자 문맥 없이 부른다 — 권한 있는 승인자 u-1로 채운다(권한 거부는 D6 시험이 따로 본다).
+  const judgeDraft = h.resolvers.judgeDraft, judgeMany = h.resolvers.judgeMany;
+  h.resolvers.judgeDraft = (p, ctx = { accountId: 'u-1' }) => judgeDraft(p, ctx);
+  h.resolvers.judgeMany = (p, ctx = { accountId: 'u-1' }) => judgeMany(p, ctx);
+  return { h, j, kv };
 }
 test('Rovo 액션: 수습 칸 댓글 요청 → Jira 쓰기 0, 초안 id 반환 · 영역 = 이슈 키 앞부분', async () => {
   const { h, j } = wired();
@@ -109,4 +114,43 @@ test('승인 화면 리졸버: 목록 → 승인 → Jira 쓰기 1', async () =>
   await h.resolvers.judgeDraft({ draftId: 'd1', verdict: 'approved' });
   assert.equal(j.calls.filter(c => c.method === 'POST').length, 1);
   await assert.rejects(() => h.resolvers.judgeDraft({ draftId: 'd1', verdict: 'maybe' }), /verdict/);
+});
+
+// 증거표 D6 — 승인자는 그 영역(Jira 프로젝트)에 쓸 권한이 있어야 한다(앱은 asApp으로 쓰므로 화면에서 막는다).
+function wiredWithAccess(allowed: Record<string, string[]>, admins: string[] = []) {
+  const kv = memKv(); kv.m.set('agents', ['bot-a']);
+  const j = fakeJira();
+  let n = 0;
+  const svc = new ProbationService({ ...makeKvPorts(kv), jira: makeJiraPort(j.rq), clock: { now: () => 't', newId: () => `d${++n}` } });
+  const access = {
+    canJudge: async (accountId: string, area: string) => (allowed[accountId] ?? []).includes(area),
+    isAdmin: async (accountId: string) => admins.includes(accountId),
+  };
+  return { h: makeHandlers(svc, access, makeAgentRegistry(kv)), j, kv };
+}
+test('D6 승인 권한: 영역 쓰기 권한 없는 사람의 승인은 거부 · Jira 쓰기 0', async () => {
+  const { h, j } = wiredWithAccess({ 'u-pay': ['PAY'] });
+  await h.requestWriteAction({ agentId: 'bot-a', kind: 'comment', issueKey: 'PAY-9', body: 'hi' });
+  await assert.rejects(() => h.resolvers.judgeDraft({ draftId: 'd1', verdict: 'approved' }, { accountId: 'u-ops' }), /not allowed/);
+  assert.equal(j.calls.filter(c => c.method === 'POST').length, 0);
+  await h.resolvers.judgeDraft({ draftId: 'd1', verdict: 'approved' }, { accountId: 'u-pay' });
+  assert.equal(j.calls.filter(c => c.method === 'POST').length, 1);
+});
+test('D6 승인 권한: 일괄 승인도 같은 검사 · 호출자 없음(accountId 비어 있음)은 거부', async () => {
+  const { h } = wiredWithAccess({ 'u-pay': ['PAY'] });
+  await h.requestWriteAction({ agentId: 'bot-a', kind: 'comment', issueKey: 'PAY-9', body: 'hi' });
+  await assert.rejects(() => h.resolvers.judgeMany({ draftIds: ['d1'], verdict: 'approved' }, { accountId: 'u-ops' }), /not allowed/);
+  await assert.rejects(() => h.resolvers.judgeDraft({ draftId: 'd1', verdict: 'approved' }, {}), /not allowed/);
+});
+// 증거표 D8 — 에이전트 목록 등록 경로(관리자만). 없으면 검증기·댓글 트리거가 새 설치에서 아무도 못 알아본다.
+test('D8 에이전트 등록: 관리자가 등록하면 검증기가 그 계정을 수습으로 막는다 · 비관리자 등록 거부', async () => {
+  const { h } = wiredWithAccess({}, ['u-admin']);
+  const before = await h.validate({ issue: { key: 'PAY-3' }, transition: { id: 31 }, atlassianId: 'bot-new' });
+  assert.equal(before.result, true);
+  await assert.rejects(() => h.resolvers.registerAgent({ accountId: 'bot-new' }, { accountId: 'u-x' }), /not allowed/);
+  await h.resolvers.registerAgent({ accountId: 'bot-new' }, { accountId: 'u-admin' });
+  await h.resolvers.registerAgent({ accountId: 'bot-new' }, { accountId: 'u-admin' });
+  assert.deepEqual(await h.resolvers.listAgents(), ['bot-a', 'bot-new']);
+  const after = await h.validate({ issue: { key: 'PAY-3' }, transition: { id: 31 }, atlassianId: 'bot-new' });
+  assert.equal(after.result, false);
 });

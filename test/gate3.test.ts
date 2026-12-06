@@ -108,13 +108,13 @@ test('화면 모델: 충돌은 결정 원문 · 수습은 남은 승인 · 칸�
 
 test('리졸버: queue는 화면 모델 · judgeMany는 판정어·id 목록 검사', async () => {
   const { makeHandlers } = await import('../src/adapters/forgeHandlers.ts');
-  const f = fakes(); const s = new ProbationService(f.ports); const h = makeHandlers(s);
+  const f = fakes(); const s = new ProbationService(f.ports); const h = makeHandlers(s, { canJudge: async () => true, isAdmin: async () => false }, { list: async () => [], add: async () => {} });
   const id = (await s.requestWrite(ask('PAY-7'))).draftId!;
   const screen = await h.resolvers.queue();
   assert.equal(screen.waiting, 1); assert.match(screen.groups[0].items[0].what, /Comment on PAY-7/);
   await assert.rejects(() => h.resolvers.judgeMany({ draftIds: [id], verdict: 'yes' }), /bad verdict/);
   await assert.rejects(() => h.resolvers.judgeMany({ draftIds: 'x', verdict: 'approved' }), /missing draftIds/);
-  assert.deepEqual(await h.resolvers.judgeMany({ draftIds: [id], verdict: 'approved' }), { judged: 1 });
+  assert.deepEqual(await h.resolvers.judgeMany({ draftIds: [id], verdict: 'approved' }, { accountId: 'u-1' }), { judged: 1 });
 });
 
 test('화면 모델 r2: 충돌 있는 칸이 대기 수보다 먼저 · 전환은 「현재 → 목표」 · 수습 설명은 카드 한 줄', () => {

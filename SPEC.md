@@ -103,3 +103,10 @@ UX 검수 1차(3명, 62·63·72 · 막힘 0) 반영 규칙:
 10. 의존: 외부 폰트·CDN 0(시스템 글꼴, esbuild 단일 번들) · 저장 중 aria-busy · 불러오기 실패 화면.
 
 비목표(관문 3): 실사이트 설치(계정 뒤) · 결정(StandingDecision) 편집 화면 · 다국어.
+
+## 관문 4-선행 — 승인자 권한·에이전트 등록 (2026-12-06, 증거표 독립 판정 D6·D8)
+- D6 승인자 권한: 앱은 asApp으로 Jira에 쓰므로, 승인·거절(judgeDraft·judgeMany)은 **누른 사람 신분(asUser)으로 그 영역 `EDIT_ISSUES` 권한**이 있을 때만 받는다. 호출자 accountId가 없으면 거부. 일괄 승인은 초안마다 같은 검사.
+  - G 초안(PAY) / W PAY 권한 없는 사람이 승인 / T 거부(`not allowed`) · Jira 쓰기 0. W PAY 권한자 승인 / T 쓰기 1.
+- D8 에이전트 등록: 관리자 화면 리졸버 `registerAgent`(Jira `ADMINISTER` 권한자만)·`listAgents`. 같은 id 재등록은 1번으로.
+  - G 미등록 계정 bot-new / W 워크플로 전환 / T 통과(사람 취급). W 관리자가 bot-new 등록 후 전환 / T 수습으로 막힘.
+- 남은 한계(D7): Rovo 액션의 `agentId`는 입력값이다 — 실사이트에서 액션 호출 문맥에 호출 계정이 실리는지 실측(계정 뒤) 전까지 「앱 MCP·액션 경로는 협조하는 에이전트용」으로 적는다.

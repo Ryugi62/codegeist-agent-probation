@@ -15,7 +15,24 @@ function need(v: unknown, name: string): string {
   return v;
 }
 
-export function makeHandlers(svc: ProbationService) {
+// 승인자 권한(증거표 D6): 앱은 asApp으로 쓰므로, 판정을 누른 사람이 그 영역(Jira 프로젝트)에 쓸 권한이 있는지 여기서 본다.
+export interface Access {
+  canJudge(accountId: string, area: string): Promise<boolean>;
+  isAdmin(accountId: string): Promise<boolean>;
+}
+export interface AgentRegistry { list(): Promise<string[]>; add(accountId: string): Promise<void>; }
+export interface CallerContext { accountId?: string; }
+
+export function makeHandlers(svc: ProbationService, access: Access, registry: AgentRegistry) {
+  async function mustJudge(ctx: CallerContext | undefined, draftIds: string[]) {
+    const who = ctx?.accountId;
+    const drafts = await svc.listDrafts();
+    for (const id of draftIds) {
+      const d = drafts.find(x => x.id === id);
+      if (!d) throw new Error(`draft not found: ${id}`);
+      if (!who || !(await access.canJudge(who, d.request.area))) throw new Error(`not allowed to judge drafts in ${d.request.area}`);
+    }
+  }
   return {
     // Rovo 액션 입력: agentId · kind · issueKey(생성이면 projectKey) · body|fieldsJson|transitionId|summary
     async requestWriteAction(input: Record<string, any>) {
@@ -48,14 +65,24 @@ export function makeHandlers(svc: ProbationService) {
     resolvers: {
       listDrafts: () => svc.listDrafts(),
       queue: async () => toScreen(await svc.queue()),
-      async judgeMany(p: { draftIds?: unknown; verdict?: string }) {
+      async judgeMany(p: { draftIds?: unknown; verdict?: string }, ctx?: CallerContext) {
         const verdict = verdictOf(p.verdict);
         if (!Array.isArray(p.draftIds) || p.draftIds.some(x => typeof x !== 'string')) throw new Error('missing draftIds');
+        await mustJudge(ctx, p.draftIds as string[]);
         return svc.judgeMany(p.draftIds as string[], verdict);
       },
-      judgeDraft(p: { draftId?: string; verdict?: string }) {
-        if (p.verdict !== 'approved' && p.verdict !== 'rejected') return Promise.reject(new Error(`bad verdict: ${p.verdict}`));
-        return svc.judgeDraft(need(p.draftId, 'draftId'), p.verdict as Verdict);
+      async judgeDraft(p: { draftId?: string; verdict?: string }, ctx?: CallerContext) {
+        const verdict = verdictOf(p.verdict);
+        const id = need(p.draftId, 'draftId');
+        await mustJudge(ctx, [id]);
+        return svc.judgeDraft(id, verdict);
+      },
+      listAgents: () => registry.list(),
+      async registerAgent(p: { accountId?: unknown }, ctx?: CallerContext) {
+        const id = need(p.accountId, 'accountId');
+        if (!ctx?.accountId || !(await access.isAdmin(ctx.accountId))) throw new Error('not allowed to register agents (Jira admin only)');
+        await registry.add(id);
+        return { registered: id };
       },
     },
   };

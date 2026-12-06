@@ -5,7 +5,7 @@ import Resolver from '@forge/resolver';
 import { randomUUID } from 'node:crypto';
 import { ProbationService } from '../application/probationService.ts';
 import { makeJiraPort } from '../adapters/jiraRest.ts';
-import { makeKvPorts } from '../adapters/kvStores.ts';
+import { makeKvPorts, makeAgentRegistry } from '../adapters/kvStores.ts';
 import { makeHandlers } from '../adapters/forgeHandlers.ts';
 
 const service = new ProbationService({
@@ -17,7 +17,20 @@ const service = new ProbationService({
   })),
   clock: { now: () => new Date().toISOString(), newId: () => randomUUID() },
 });
-const h = makeHandlers(service);
+const kvAdapter = { get: (k: string) => kvs.get(k), set: (k: string, v: unknown) => kvs.set(k, v as any), delete: (k: string) => kvs.delete(k) };
+// 승인자 권한(D6): 판정을 누른 사람 신분(asUser)으로 Jira mypermissions를 묻는다 — 앱 권한(asApp)으로 판단하지 않는다.
+async function hasPermission(projectKey: string | undefined, permission: string): Promise<boolean> {
+  const q = new URLSearchParams({ permissions: permission, ...(projectKey ? { projectKey } : {}) });
+  const res = await api.asUser().requestJira(assumeTrustedRoute(`/rest/api/3/mypermissions?${q}`), { headers: { Accept: 'application/json' } });
+  if (!res.ok) return false;
+  const body = (await res.json()) as { permissions?: Record<string, { havePermission?: boolean }> };
+  return body.permissions?.[permission]?.havePermission === true;
+}
+const access = {
+  canJudge: (_accountId: string, area: string) => hasPermission(area, 'EDIT_ISSUES'),
+  isAdmin: (_accountId: string) => hasPermission(undefined, 'ADMINISTER'),
+};
+const h = makeHandlers(service, access, makeAgentRegistry(kvAdapter));
 
 export const requestWrite = (payload: Record<string, unknown>) => h.requestWriteAction(payload);
 export const validate = (args: Record<string, unknown>) => h.validate(args);
@@ -25,7 +38,9 @@ export const onCommented = (event: Record<string, unknown>) => h.onCommented(eve
 
 const resolver = new Resolver();
 resolver.define('listDrafts', () => h.resolvers.listDrafts());
-resolver.define('judgeDraft', ({ payload }: { payload: unknown }) => h.resolvers.judgeDraft(payload as { draftId?: string; verdict?: string }));
+resolver.define('judgeDraft', ({ payload, context }: { payload: unknown; context: { accountId?: string } }) => h.resolvers.judgeDraft(payload as { draftId?: string; verdict?: string }, context));
 resolver.define('queue', () => h.resolvers.queue());
-resolver.define('judgeMany', ({ payload }: { payload: unknown }) => h.resolvers.judgeMany(payload as { draftIds?: unknown; verdict?: string }));
+resolver.define('judgeMany', ({ payload, context }: { payload: unknown; context: { accountId?: string } }) => h.resolvers.judgeMany(payload as { draftIds?: unknown; verdict?: string }, context));
+resolver.define('listAgents', () => h.resolvers.listAgents());
+resolver.define('registerAgent', ({ payload, context }: { payload: unknown; context: { accountId?: string } }) => h.resolvers.registerAgent(payload as { accountId?: unknown }, context));
 export const resolverHandler = resolver.getDefinitions();

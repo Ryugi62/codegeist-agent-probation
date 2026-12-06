@@ -43,3 +43,15 @@ export function makeKvPorts(kv: KeyValue): Omit<Ports, 'jira' | 'clock'> {
     agents: { isAgent: async (id) => (((await kv.get('agents')) as string[] | undefined) ?? []).includes(id) },
   };
 }
+
+// 에이전트 목록 등록(증거표 D8) — 관리자 화면이 쓴다. 같은 id 두 번 등록은 한 번으로.
+export function makeAgentRegistry(kv: KeyValue) {
+  const list = async () => ((await kv.get('agents')) as string[] | undefined) ?? [];
+  return {
+    list,
+    async add(accountId: string) {
+      const ids = await list();
+      if (!ids.includes(accountId)) await kv.set('agents', [...ids, accountId]);
+    },
+  };
+}
