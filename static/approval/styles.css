@@ -100,3 +100,4 @@ td.num { font-variant-numeric: tabular-nums; }
 @media (max-width: 520px) { .item.conflict .item-hint { min-height: 21px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } }
 @media (min-width: 521px) { .item { flex-wrap: nowrap; } .item-body { flex: 1 1 0; } }
 .rule summary::after { margin-left: 4px; }
+.rule summary { min-height: 28px; line-height: 28px; }
