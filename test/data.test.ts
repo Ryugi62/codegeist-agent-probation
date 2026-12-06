@@ -25,3 +25,17 @@ test("public Jira Won't Fix history: 49,805 issues ever Won't Fix, overturn rate
   const rate = (b: string) => Number(lines.find((l) => l.startsWith(b + "\t"))!.split("\t")[3]);
   assert.ok(rate("1") < rate("2") && rate("2") < rate("3+"));
 });
+
+test("Flink Jira bot: humans undid 713 of 6,279 automated writes; per-kind lanes hold 649 of them as drafts", () => {
+  const lines = rows("flink-jira-bot-reverts-2026-12-06.tsv");
+  const cell = (first: string, col: number) => lines.find((l) => l.startsWith(first + "\t"))!.split("\t")[col];
+  assert.deepEqual([cell("TOTAL", 1), cell("TOTAL", 2)], ["6279", "713"]);
+  assert.deepEqual([cell("priority-down", 3), cell("unassign", 3), cell("close", 5)], ["4.7", "7.9", "394"]);
+  const pk = "product_kinds(field_edit|transition)";
+  assert.deepEqual([cell(pk, 2), cell(pk, 3), cell(pk, 5), cell(pk, 6)], ["4090", "2189", "649", "64"]);
+  assert.deepEqual([cell("one_lane_for_the_bot", 3), cell("one_lane_for_the_bot", 5)], ["689", "688"]);
+  assert.equal(lines.find((l) => l.startsWith(`${pk}\tclose\t`))!.split("\t")[3], "0");
+  const raw = readFileSync(new URL("../data/flink-jira-bot-changes-2026-12-06.jsonl", import.meta.url), "utf8");
+  assert.equal(raw.trim().split("\n").length, 3680);
+  assert.ok(!/"(author|from|to)":"(?!flink-jira-bot|h\d+")[a-z]/.test(raw.replace(/"(from|to)":"[A-Z][^"]*"/g, "")), "people must be pseudonymised");
+});

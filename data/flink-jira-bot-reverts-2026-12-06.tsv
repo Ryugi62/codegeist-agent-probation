@@ -1,0 +1,24 @@
+kind	writes	reverted_by_human	rate_pct	median_days_to_revert	bulk_rollback	bulk_days	individual_rate_pct
+priority-down	4868	230	4.7	67.0	0	-	4.7
+close	405	404	99.8	97.3	394	2021-07-29	2.5
+unassign	1006	79	7.9	78.7	0	-	7.9
+TOTAL	6279	713	11.4	-	-	-	-
+# source: issues.apache.org/jira, JQL changes BY "flink-jira-bot" (priority/status/assignee/resolution), 3680 issues, fetched 2026-12-06. Humans and assignees pseudonymised (h1..); an unassign counts as undone only when given back to the same person. bulk_rollback = one human undoing >=50 writes of the kind on one day.
+
+scenario	writes	drafted	applied	reverted_total	caught_as_draft	escaped	revocations	caught_pct
+no_gate	6279	0	6279	713	0	713	0	0.0
+one_lane_for_the_bot	6279	5590	689	713	688	25	25	96.5
+product_kinds(field_edit|transition)	6279	4090	2189	713	649	64	64	91.0
+per_field(priority|status|assignee)	6279	4049	2230	713	648	65	65	90.9
+
+scenario	kind	writes	applied_autonomously	escaped
+one_lane_for_the_bot	priority-down	4868	689	25
+one_lane_for_the_bot	close	405	0	0
+one_lane_for_the_bot	unassign	1006	0	0
+product_kinds(field_edit|transition)	priority-down	4868	1831	59
+product_kinds(field_edit|transition)	close	405	0	0
+product_kinds(field_edit|transition)	unassign	1006	358	5
+per_field(priority|status|assignee)	priority-down	4868	1857	60
+per_field(priority|status|assignee)	close	405	0	0
+per_field(priority|status|assignee)	unassign	1006	373	5
+# replay rule: src/domain/probation.ts (Wilson lower bound >= 0.85, >= 20 verdicts). Assumes a reviewer rejects exactly the drafts later reverted in reality.
