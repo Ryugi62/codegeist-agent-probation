@@ -120,7 +120,9 @@ export function makeHandlers(svc: ProbationService, access: Access, registry: Ag
         const who = ctx?.accountId;
         if (!who || !(await access.canJudge(who, area))) throw new Error(`not allowed to reject writes in ${area}`);
         if (who === agentId) throw new Error('not allowed: cannot reject own lane');
-        const issueKey = typeof p.issueKey === 'string' && p.issueKey ? p.issueKey : '-';
+        const issueKey = typeof p.issueKey === 'string' ? p.issueKey : '';
+        if (!issueKey || areaOf(issueKey) !== area) throw new Error(`issueKey must be an issue in ${area}`);
+        if (!(await svc.queue()).lanes.some(l => l.lane === `${agentId}/${kind}/${area}`)) throw new Error('unknown lane');
         await svc.rejectApplied({ agentId, kind: kind as WriteKind, area, issueKey });
         return { rejected: p.lane };
       },

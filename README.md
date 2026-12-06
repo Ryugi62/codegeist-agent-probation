@@ -63,7 +63,9 @@ sends the lane back to probation and resets its record.
   (raw changelog from the public REST API; people replaced by h1…h1102).
 - `test/data.test.ts` checks that these files add up to the numbers above.
 - Limits: every replay number comes from one bot in one project (a single path — treat it as provisional until more
-  bots are replayed). `flink-jira-bot` is a rule-based bot,
+  bots are replayed). The replay records an undone spot-checked write as a rejection at write time; in reality undos came a median
+  67–79 days later, so the spot-check row is optimistic. `rejectApplied` is a resolver only — the approval page has no
+  button for it yet. `flink-jira-bot` is a rule-based bot,
   not an LLM agent. The replay assumes a reviewer would have rejected exactly the drafts that were undone later in
   reality — the 394-issue rollback was a policy decision taken months after the writes, so a real reviewer might not
   have rejected those closes one by one. Without the 394 bulk-rollback writes, per-kind lanes still stop 255 of 319

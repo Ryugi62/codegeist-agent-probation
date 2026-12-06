@@ -82,3 +82,13 @@ test("the installed app wires recommended policies, a random source and the reje
   assert.match(src, /random:\s*\(\)\s*=>/);
   assert.match(src, /resolver\.define\('rejectApplied'/);
 });
+
+test("rejectApplied needs an issue in the lane's project and a lane that exists (J-D13 re-judgement)", async () => {
+  const w = ports(() => 0.99);
+  const svc = new ProbationService(w.p, RECOMMENDED_POLICIES);
+  const h = makeHandlers(svc, { canJudge: async () => true, isAdmin: async () => false }, { list: async () => [], add: async () => {} });
+  await svc.requestWrite(ask);
+  await assert.rejects(() => h.resolvers.rejectApplied({ lane: "bot-a/comment/PAY" }, { accountId: "u-1" }), /issueKey/);
+  await assert.rejects(() => h.resolvers.rejectApplied({ lane: "bot-a/comment/PAY", issueKey: "WEB-1" }, { accountId: "u-1" }), /issueKey/);
+  await assert.rejects(() => h.resolvers.rejectApplied({ lane: "bot-z/comment/PAY", issueKey: "PAY-1" }, { accountId: "u-1" }), /unknown lane/);
+});
