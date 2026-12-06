@@ -2,14 +2,14 @@
 
 ## 목적
 Jira에 새로 연결된 AI 에이전트의 쓰기를 처음에는 전부 **초안(draft)** 으로 붙잡고, 사람이 승인한 기록이 쌓이면
-**(에이전트 × 쓰기 종류 × 결정 영역)** 칸마다 따로 자동 반영(autonomous)으로 풀어 준다.
+**(에이전트 계정 × 쓰기 종류 × 결정 영역)** 칸마다 따로 자동 반영(autonomous)으로 풀어 준다.
 서 있는 결정(standing decision)과 충돌하거나 사람이 거절하면 그 칸만 다시 수습(probation)으로 돌아간다.
 권한을 미리 정하는 대신, 실제 기록으로 자율을 번다.
 
 ## 유비쿼터스 언어 (코드 이름과 1:1)
 | 말 | 코드 | 뜻 |
 |---|---|---|
-| 에이전트 | `agentId` | 쓰기를 요청한 에이전트 신원(Forge 앱 MCP 도구 호출자·Rovo 에이전트 id) |
+| 에이전트 | `agentId` | 쓰기를 부른 **계정** — Forge가 넘기는 호출 문맥 accountId(액션 입력 아님). 에이전트마다 따로 기록하려면 에이전트마다 전용(서비스) 계정을 쓴다 |
 | 쓰기 종류 | `WriteKind` | `comment` · `field_edit` · `transition` · `create` |
 | 결정 영역 | `area` | 결정이 서 있는 범위 — Jira 프로젝트 키(예: `PAY`) |
 | 칸 | `Lane` = `agentId/kind/area` | 수습·자율 상태를 따로 갖는 최소 단위 |
@@ -114,11 +114,15 @@ UX 검수 1차(3명, 62·63·72 · 막힘 0) 반영 규칙:
 ## 관문 4-선행 b — 칸 신원은 호출 문맥에서 (2026-12-06, 증거표 독립 판정 D7)
 근거: Forge rovo-action 문서 원문 「Your app should never rely on values passed as inputs to perform critical checks like authorization. If you need a user's `accountId` read it from the `context`.」(https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-action/, 2026-08-03 수정본, 12/06 열람).
 - 칸 키의 에이전트 = **핸들러 두 번째 인자(context)의 accountId**(`context.accountId`, 없으면 `context.principal.accountId`). 액션 입력 `agentId`는 manifest에서 뺀다.
-- 입력에 `agentId`가 와도 호출자와 다르면 거부(`does not match caller`) — 자율 칸 사칭으로 수습을 건너뛰는 길 0.
+- 입력에 `agentId`가 와도 호출자와 다르면 거부(`does not match caller`) — 입력값으로 남의 자율 칸을 쓰는 길 0.
+- 칸 주인 계정은 자기 초안을 판정하지 못한다(`cannot judge own draft`) — 사람이 Rovo로 부린 쓰기를 그 사람이 스스로 22번 승인해 자율을 푸는 길 0(재판정 우회로 2).
+- Forge 진입점 `requestWriteFromForge(payload, context)` — 신원은 두 번째 인자에서만, payload 안 `context`·`principal`·`agentId`는 칸 키에 안 쓴다.
 - 호출자 신원이 없으면 거부(`no caller identity`) — 이름 없는 쓰기 0.
-- 집행 지점 ①을 manifest에 실재시킨다: `rovo:mcp` 모듈(Preview)이 `request-write` 액션을 도구로 노출 → Rovo Studio 맞춤 에이전트·MCP 호환 제3자 클라이언트가 같은 수습 관문을 지난다.
+- 집행 지점 ①을 manifest에 실재시킨다: `rovo:mcp` 모듈(Preview)이 `request-write` 액션을 도구로 노출 → Rovo Studio 맞춤 에이전트·MCP 호환 제3자 클라이언트(Preview)의 쓰기도 이 액션으로만 들어온다. 그 경로의 문맥에 accountId가 실리는지는 D1 뒤 실측 — 안 실리면 쓰기는 거부되고(안전 쪽) 이 주장은 「Rovo 액션 경로」로 줄인다.
   - G bot-a 칸 자율(승인 22) / W bot-b 문맥으로 입력 agentId=bot-a / T 거부 · Jira 쓰기 0 · 초안 0.
   - G 같은 상태 / W bot-b 문맥, agentId 입력 없음 / T 칸 bot-b/comment/PAY 수습 → 초안 1.
   - G 문맥 accountId 없음 / W 요청 / T 거부.
+  - G bot-b 초안 / W bot-b가 승인·일괄 승인 / T 거부 · 쓰기 0. W 다른 승인자 / T 쓰기 1.
+  - G payload에 context·principal=bot-a / W 두 번째 인자 없음 / T 거부. W 두 번째 인자 bot-b / T 칸 bot-b.
   - G manifest / W 공식 검증기 / T valid · action inputs에 agentId 없음 · rovo:mcp tools ∋ request-write.
-- 남은 한계(정직): 문맥 accountId는 「에이전트를 부린 계정」이다 — 사람이 Rovo 에이전트로 쓰면 그 사람 칸, 에이전트 전용 계정(서비스 계정)이면 그 계정 칸. 문서에 호출 에이전트 key는 실리지 않는다(같은 페이지 null) → 칸은 계정 단위. 실사이트 문맥 필드 경로는 D1(계정) 뒤 실측.
+- 남은 한계(정직): 문맥 accountId는 「에이전트를 부린 계정」이다 — 사람이 Rovo 에이전트로 쓰면 그 사람 칸, 에이전트 전용 계정(서비스 계정)이면 그 계정 칸. 문서에 호출 에이전트 key는 실리지 않는다(같은 페이지 null) → 칸은 **계정 단위**. 같은 계정에 붙은 여러 에이전트·MCP 클라이언트는 그 계정의 자율을 함께 쓴다(재판정 우회로 1 — 막지 못함, 전용 계정 권장으로 운영). 실사이트 문맥 필드 경로는 D1(계정) 뒤 실측.

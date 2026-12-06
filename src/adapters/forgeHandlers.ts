@@ -38,6 +38,8 @@ export function makeHandlers(svc: ProbationService, access: Access, registry: Ag
       const d = drafts.find(x => x.id === id);
       if (!d) throw new Error(`draft not found: ${id}`);
       if (!who || !(await access.canJudge(who, d.request.area))) throw new Error(`not allowed to judge drafts in ${d.request.area}`);
+      // D7 재판정: 칸 주인(그 계정)이 자기 초안을 승인하면 수습이 무의미 — 다른 사람만 판정한다.
+      if (who === d.request.agentId) throw new Error('cannot judge own draft');
     }
   }
   return {
@@ -55,6 +57,10 @@ export function makeHandlers(svc: ProbationService, access: Access, registry: Ag
         agentId, kind, issueKey, area: kind === 'create' ? issueKey : areaOf(issueKey),
         payload: { body: input.body, fields, transitionId: input.transitionId, transitionName: input.transitionName, summary: input.summary },
       });
+    },
+    // Forge 핸들러 (payload, context) 그대로 — 신원은 두 번째 인자에서만(payload 안 context·principal 무시).
+    requestWriteFromForge(payload: Record<string, any>, context: unknown) {
+      return this.requestWriteAction(payload, callerOf(context));
     },
     // jira:workflowValidator 페이로드: issue.key · transition.id · atlassianId(전환을 한 계정)
     async validate(args: Record<string, any>) {

@@ -67,3 +67,24 @@ test('D7 manifest: 액션 입력에 agentId 없음 · rovo:mcp가 request-write�
   assert.ok(m.includes('rovo:mcp:'), 'rovo:mcp module missing');
   assert.match(mcp.slice(0, mcp.indexOf('rovo:agent:') > 0 ? mcp.indexOf('rovo:agent:') : 400), /- request-write/);
 });
+
+// D7 재판정(2026-12-06) 우회로 2 — 칸 주인이 자기 초안을 승인해 자율을 푸는 길.
+test('D7 자기 승인 금지: 칸 주인 계정의 승인·일괄 승인은 거부 · Jira 쓰기 0 · 다른 승인자는 통과', async () => {
+  const { h, calls } = wired();
+  await h.requestWriteAction({ kind: 'comment', issueKey: 'PAY-9', body: 'x' }, { accountId: 'bot-b' });
+  await assert.rejects(() => h.resolvers.judgeDraft({ draftId: 'd1', verdict: 'approved' }, { accountId: 'bot-b' }), /own draft/);
+  await assert.rejects(() => h.resolvers.judgeMany({ draftIds: ['d1'], verdict: 'approved' }, { accountId: 'bot-b' }), /own draft/);
+  assert.equal(writes(calls), 0);
+  await h.resolvers.judgeDraft({ draftId: 'd1', verdict: 'approved' }, { accountId: 'u-lead' });
+  assert.equal(writes(calls), 1);
+});
+// 약점 ①② — Forge 진입점: 신원은 두 번째 인자(context)에서만, payload 안 context·principal·agentId는 무시.
+test('D7 Forge 진입점: payload에 넣은 context·principal로는 신원이 바뀌지 않는다', async () => {
+  const { h } = wired();
+  const forged = { kind: 'comment', issueKey: 'PAY-9', body: 'x', context: { accountId: 'bot-a' }, principal: { accountId: 'bot-a' } };
+  await assert.rejects(() => h.requestWriteFromForge(forged, undefined), /no caller identity/);
+  const out = await h.requestWriteFromForge(forged, { accountId: 'bot-b' });
+  assert.equal(out.status, 'drafted');
+  const [d] = await h.resolvers.listDrafts();
+  assert.equal(d.request.agentId, 'bot-b');
+});

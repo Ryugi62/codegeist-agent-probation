@@ -5,7 +5,7 @@ modules:
       name: Request a Jira write (probation-gated)
       function: request-write-fn
       actionVerb: UPDATE
-      description: "Gate an agent write (comment, field edit, transition, create): held as a draft until its lane (agent x kind x project) earns autonomy from human approvals (Wilson lower bound >= 0.85, min 20)."
+      description: "Gate an agent write (comment, field edit, transition, create): held as a draft until its lane (calling account x kind x project) earns autonomy from human approvals (Wilson lower bound >= 0.85, min 20)."
       inputs:
         kind:
           title: Write kind
@@ -55,7 +55,7 @@ modules:
   rovo:agent:
     - key: probation-steward
       name: Probation Steward
-      description: Lets AI agents earn write autonomy in Jira from their human approval record.
+      description: Lets AI agents (per calling account) earn write autonomy in Jira from other people's approvals.
       prompt: >
         You submit Jira writes on behalf of agents through the request-write action and report whether
         the write was applied or held as a draft, with the reason.
