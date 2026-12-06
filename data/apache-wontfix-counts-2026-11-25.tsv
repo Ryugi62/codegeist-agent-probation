@@ -1,0 +1,37 @@
+47749 	resolution = "Won't Fix"
+49805 	resolution was "Won't Fix"
+1862 	resolution was "Won't Fix" AND resolution != "Won't Fix"
+1342 	resolution was "Won't Fix" AND resolution in (Fixed, Done, Implemented, Resolved)
+4748 	resolution was "Won't Fix" AND status was Reopened
+1293 	resolution was "Won't Fix" AND status was Reopened AND resolution in (Fixed, Done, Implemented, Resolved)
+2625 	resolution was "Won't Fix" AND status was Reopened AND resolution = "Won't Fix"
+857 	resolution was "Won't Fix" AND votes >= 3
+40 	resolution was "Won't Fix" AND votes >= 3 AND resolution in (Fixed, Done, Implemented, Resolved)
+847 	resolution was "Won't Fix" AND watchers >= 10
+59 	resolution was "Won't Fix" AND watchers >= 10 AND resolution in (Fixed, Done, Implemented, Resolved)
+850 	resolution was "Won't Fix" AND issueLinkType = "is duplicated by"
+78 	resolution was "Won't Fix" AND issueLinkType = "is duplicated by" AND resolution in (Fixed, Done, Implemented, Resolved)
+46710 	resolution was "Won't Fix" AND created <= -1825d
+1259 	resolution was "Won't Fix" AND created <= -1825d AND resolution in (Fixed, Done, Implemented, Resolved)
+3095 	resolution was "Won't Fix" AND created > -1825d
+83 	resolution was "Won't Fix" AND created > -1825d AND resolution in (Fixed, Done, Implemented, Resolved)
+
+# 중복 압력별 뒤집힘(Won't Fix 이력 중 is duplicated by 850건 전수, 2026-11-25)
+bucket	n	overturned	rate
+0dup(계산)	48955	1264	2.58
+1	771	66	8.6
+2	48	7	14.6
+3+	31	5	16.1
+JAC	373 	resolution was "Won't Fix" AND resolution in (Fixed, Done)
+JAC	977 	resolution was "Won't Fix" AND votes >= 10
+JAC	75 	resolution was "Won't Fix" AND votes >= 10 AND resolution in (Fixed, Done)
+JAC	123 	resolution was "Won't Fix" AND votes >= 100
+JAC	13 	resolution was "Won't Fix" AND votes >= 100 AND resolution in (Fixed, Done)
+JAC	90 	resolution = "Won't Fix" AND votes >= 100
+JAC	1269 	resolution was "Won't Fix" AND issueLinkType = "is duplicated by"
+JAC	70 	resolution was "Won't Fix" AND issueLinkType = "is duplicated by" AND resolution in (Fixed, Done)
+JAC	44086 	resolution was "Won't Fix" AND created <= -1825d
+JAC	317 	resolution was "Won't Fix" AND created <= -1825d AND resolution in (Fixed, Done)
+JAC	3659 	resolution was "Won't Fix" AND created > -1825d
+JAC	56 	resolution was "Won't Fix" AND created > -1825d AND resolution in (Fixed, Done)
+JAC	81 	resolution = "Won't Fix" AND votes >= 10 AND updated >= -365d
