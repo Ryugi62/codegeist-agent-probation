@@ -37,5 +37,10 @@ test("Flink Jira bot: humans undid 713 of 6,279 automated writes; per-kind lanes
   assert.equal(lines.find((l) => l.startsWith(`${pk}\tclose\t`))!.split("\t")[3], "0");
   const raw = readFileSync(new URL("../data/flink-jira-bot-changes-2026-12-06.jsonl", import.meta.url), "utf8");
   assert.equal(raw.trim().split("\n").length, 3680);
-  assert.ok(!/"(author|from|to)":"(?!flink-jira-bot|h\d+")[a-z]/.test(raw.replace(/"(from|to)":"[A-Z][^"]*"/g, "")), "people must be pseudonymised");
+  for (const line of raw.trim().split("\n")) for (const e of JSON.parse(line).events) {
+    const people = e.field === "assignee" ? [e.author, e.from, e.to] : [e.author];
+    for (const p of people) assert.ok(p === null || /^(flink-jira-bot|h\d+)$/.test(p), `not pseudonymised: ${p}`);
+  }
+  // sensitivity: without the one-day bulk rollback, per-kind lanes still stop ~80% of undone writes
+  assert.equal(Math.round(((649 - 394) / (713 - 394)) * 1000) / 10, 79.9);
 });

@@ -45,7 +45,8 @@ sends the lane back to probation and resets its record.
 - Limits: the 2,373 log comes from one person's coding-agent setup, not a Jira team. `flink-jira-bot` is a rule-based bot,
   not an LLM agent. The replay assumes a reviewer would have rejected exactly the drafts that were undone later in
   reality — the 394-issue rollback was a policy decision taken months after the writes, so a real reviewer might not
-  have rejected those closes one by one. The replay does not exercise standing-decision conflicts (it measures human
+  have rejected those closes one by one. Without the 394 bulk-rollback writes, per-kind lanes still stop 255 of 319
+  undone writes (79.9%) as drafts. The replay does not exercise standing-decision conflicts (it measures human
   undo, not conflict with a recorded decision). Splitting per field instead of per kind changed little (90.9% caught).
 
 ## Run it
