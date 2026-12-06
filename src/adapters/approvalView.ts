@@ -2,10 +2,11 @@
 import type { WriteKind } from '../domain/probation.ts';
 import type { Queue, LaneView, Draft } from '../application/probationService.ts';
 
-export interface ScreenItem { id: string; issueKey?: string; what: string; preview: string; why: string; conflict: boolean; at: string; }
+export interface ScreenItem { id: string; issueKey?: string; what: string; preview: string; why: string; conflict: boolean; at: string; decisionId?: string; rule?: string; }
 export interface ScreenGroup {
   lane: string; title: string; state: 'probation' | 'autonomous'; progress: string;
   approved: number; needed: number; revocations: number; items: ScreenItem[]; note: string;
+  toGo: number; afterReject?: number; // 자율까지 남은 승인 · 한 건 거절 뒤 남을 승인
 }
 export interface Screen { waiting: number; conflicts: number; autonomous: number; onProbation: number; groups: ScreenGroup[]; lanes: ScreenGroup[]; empty?: string; }
 
@@ -41,6 +42,7 @@ function group(l: LaneView, items: ScreenItem[]): ScreenGroup {
     note: l.state === 'autonomous' ? '' : NOTE_PROBATION,
     lane: l.lane, title: `${l.agentId} · ${KIND_LABEL[l.kind]} · ${l.area}`, state: l.state, progress: progress(l),
     approved: l.approved, needed: l.approved + l.toRelease, revocations: l.revocations, items,
+    toGo: l.toRelease, ...(l.afterReject !== undefined ? { afterReject: l.afterReject } : {}),
   };
 }
 
@@ -51,6 +53,7 @@ export function toScreen(q: Queue): Screen {
     return {
       id: d.id, issueKey: d.request.kind === 'create' ? undefined : d.request.issueKey, what: what(d), preview: preview(d), at: d.createdAt, conflict: Boolean(id),
       why: id ? `Conflicts with standing decision ${id}: ${dec?.rule ?? 'rule not found'}` : '',
+      ...(id ? { decisionId: id, rule: dec?.rule ?? 'rule not found' } : {}),
     };
   };
   const byLane = (l: LaneView) => q.drafts.filter(d => `${d.request.agentId}/${d.request.kind}/${d.request.area}` === l.lane);

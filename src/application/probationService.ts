@@ -28,6 +28,7 @@ export interface Ports {
 export interface LaneView {
   lane: string; agentId: string; kind: WriteKind; area: string; state: 'probation' | 'autonomous';
   approved: number; rejected: number; lowerBound: number; toRelease: number; revocations: number; pending: number;
+  afterReject?: number; // 지금 한 건을 거절하면 자율까지 남을 승인 수(누르기 전에 대가를 보인다 — UX 8차)
 }
 export interface Queue { drafts: Draft[]; lanes: LaneView[]; decisions: Record<string, StandingDecision>; }
 export const MAX_BATCH = 10;
@@ -117,6 +118,7 @@ export class ProbationService {
       return {
         lane: key, agentId, kind, area, state: toRelease === 0 ? 'autonomous' : 'probation',
         approved: rec.approved, rejected: rec.rejected, revocations: rec.revocations, toRelease,
+        afterReject: approvalsToRelease(toRelease === 0 ? { ...rec, approved: 0, rejected: 0 } : { ...rec, rejected: rec.rejected + 1 }, pol),
         lowerBound: wilsonLowerBound(rec.approved, rec.approved + rec.rejected, pol.z),
         pending: drafts.filter(d => laneKey(d.request) === key).length,
       };

@@ -46,8 +46,9 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
       const before = toGo(lane);
       try {
         await run();
-        // 같은 초안의 옛 「Undone」 줄은 쓰기가 끝나면 지운다(틀린 기록이 남지 않게)
-        if (lane && done) log.set(lane, (log.get(lane) ?? []).filter(t => !done.split('\n').some(w => t.startsWith(`Undone — ${w} `))));
+        // 판정이 하나 끝나면 지나간 「Undone」 줄은 모든 칸에서 지운다(UX 8차 — 지난 취소가 남아 쌓이지 않게)
+        void done;
+        for (const [k, lines] of log) log.set(k, lines.filter(t => !t.startsWith('Undone — ')));
         result = { text: label, lane, before }; focusLane = lane;
       }
       catch (e) { result = { text: `Could not save: ${(e as Error).message}. Nothing was written — try again.`, lane }; }
@@ -58,15 +59,21 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
   }
 
   // 되돌릴 수 없는 쓰기(덮어쓰기·일괄 승인)는 두 번 눌러야 실행된다.
-  function armed(btn: HTMLButtonElement, key: string, confirmText: string, cls: string, hintHost: HTMLElement, hintText: string, run: () => void) {
+  // 확정 안내는 같은 자리의 보조 문장을 바꿔 쓴다(새 줄을 붙이지 않아 아래가 밀리지 않는다 — UX 8차) · 버튼에 남은 초.
+  function armed(btn: HTMLButtonElement, key: string, confirmText: string, cls: string, hint: HTMLElement, hintText: string, run: () => void) {
     const original = btn.textContent ?? '';
-    const hint = el('p', 'arm-hint', hintText);
-    hint.setAttribute('role', 'status');
+    const originalHint = hint.textContent ?? '';
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const disarm = () => { armedAt.delete(key); btn.dataset.armed = ''; btn.classList.remove(cls); btn.textContent = original; hint.remove(); };
+    let tick: ReturnType<typeof setInterval> | undefined;
+    const label = (at: number) => { btn.textContent = `${confirmText} · ${Math.max(1, Math.ceil((ARM_MS - (Date.now() - at)) / 1000))}s`; };
+    const disarm = () => {
+      armedAt.delete(key); clearInterval(tick); btn.dataset.armed = ''; btn.classList.remove(cls); btn.textContent = original;
+      hint.textContent = originalHint; hint.classList.remove('arm-hint'); hint.removeAttribute('role');
+    };
     const arm = (at: number) => {
-      btn.dataset.armed = 'true'; btn.classList.add(cls); btn.textContent = confirmText;
-      hintHost.append(hint);
+      btn.dataset.armed = 'true'; btn.classList.add(cls); label(at);
+      hint.textContent = hintText; hint.classList.add('arm-hint'); hint.setAttribute('role', 'status');
+      tick = setInterval(() => { if (btn.isConnected) label(at); else clearInterval(tick); }, 250);
       timer = setTimeout(disarm, ARM_MS - (Date.now() - at));
     };
     const prev = armedAt.get(key);
@@ -75,7 +82,7 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
       const at = armedAt.get(key);
       if (btn.dataset.armed === 'true' && at) {
         if (Date.now() - at < ARM_GUARD_MS) return;
-        clearTimeout(timer); armedAt.delete(key); run(); return;
+        clearTimeout(timer); clearInterval(tick); armedAt.delete(key); run(); return;
       }
       const now = Date.now(); armedAt.set(key, now); arm(now);
     });
@@ -131,7 +138,10 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
     return wrap;
   }
 
-  function item(i: ScreenItem, lane: string, main: string) {
+  const cost = (g: ScreenGroup) => (g.afterReject !== undefined ? `${g.toGo} → ${g.afterReject}` : '');
+  function item(i: ScreenItem, g: ScreenGroup, primaryLeft: { v: boolean }) {
+    const lane = g.lane;
+    const main = primaryLeft.v && !pending.has(i.id) ? (primaryLeft.v = false, 'primary') : 'tonal';
     const row = el('li', `item${i.conflict ? ' conflict' : ''}`);
     row.dataset.draft = i.id;
     const body = el('div', 'item-body');
@@ -149,8 +159,18 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
     } else whatLine.textContent = i.what;
     body.append(whatLine);
     if (i.preview) body.append(el('p', 'item-preview', i.preview));
-    if (i.why) body.append(el('p', `item-why${i.conflict ? ' warn' : ''}`, i.why));
-    if (i.conflict) body.append(el('p', 'item-hint', 'Keeping it is safe. It counts as a rejection.'));
+    // 충돌 사유는 결정 id 한 줄, 규칙 원문은 펼치기(첫 화면 밀도 — UX 8차)
+    let hint: HTMLElement | undefined;
+    if (i.conflict) {
+      const why = el('div', 'item-why warn');
+      const rule = el('details', 'rule');
+      rule.append(el('summary', undefined, `Conflicts with decision ${i.decisionId ?? ''}`.trim()), el('p', 'rule-text', i.rule ?? i.why));
+      why.append(rule);
+      body.append(why);
+      // 안전한 버튼의 대가를 누르기 전에 숫자로(UX 8차 — 결과를 보고서야 22 → 33을 알던 것)
+      hint = el('p', 'item-hint', cost(g) ? `Keeping is safe · approvals to go ${cost(g)}` : 'Keeping it is safe. It counts as a rejection.');
+      body.append(hint);
+    } else if (i.why) body.append(el('p', 'item-why', i.why));
     const actions = el('div', 'item-actions');
     const p = pending.get(i.id);
     if (p) {
@@ -158,18 +178,18 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
       const u = el('button', 'btn secondary', `Undo · ${secsLeft(p)}s`);
       u.dataset.undo = i.id;
       u.addEventListener('click', () => undo(i.id));
-      actions.append(el('span', 'pending-text', p.verb === 'Approving' ? 'Approving…' : `${p.verb}… this lane will need more approvals`), u);
+      actions.append(el('span', 'pending-text', p.verb === 'Approving' ? 'Approving…' : `${p.verb}… ${cost(g) ? `${cost(g)} to autonomy` : 'this lane will need more approvals'}`), u);
       row.append(body, actions);
       return row;
     }
     // 충돌 초안은 안전한 쪽(결정 유지 = 거절)이 주 버튼, 덮어쓰기는 두 번 눌러야 한다.
     const reject = el('button', `btn ${i.conflict ? main : 'secondary'}`, i.conflict ? 'Keep decision' : 'Reject');
     reject.addEventListener('click', () => hold(i, lane, 'rejected', i.conflict ? 'Keeping the decision' : 'Rejecting',
-      `${i.conflict ? 'Kept the decision' : 'Rejected'} — ${i.what} was not written. That raises the bar for this lane`));
+      `${i.conflict ? 'Kept the decision' : 'Rejected'} — ${i.what} was not written`));
     const approve = el('button', `btn ${i.conflict ? 'secondary' : main}`, i.conflict ? 'Override' : 'Approve');
     if (i.conflict) {
-      const decisionId = i.why.match(/decision (\S+):/)?.[1] ?? 'decision';
-      armed(approve, `override:${i.id}`, `Override ${decisionId}`, 'danger', row, `Press Override ${decisionId} again to write it to Jira. This can't be undone.`, () => void act(`Overrode ${decisionId} — ${i.what} written to Jira`,
+      const decisionId = i.decisionId ?? 'decision';
+      armed(approve, `override:${i.id}`, `Override ${decisionId}`, 'danger', hint!, `Press again to write. Can't be undone.`, () => void act(`Overrode ${decisionId} — ${i.what} written to Jira`,
         () => api.judge(i.id, 'approved'), lane, i.what));
       actions.append(approve, reject);
     } else {
@@ -201,24 +221,23 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
     }
     const batch = g.items.filter(i => !i.conflict && !pending.has(i.id)).slice(0, MAX_BATCH);
     const bulk = batch.length >= 2;
-    // 화면에 채운 파란 주 버튼은 하나만 — 맨 위 결정이 갖는다.
-    const takePrimary = () => { if (primaryLeft.v) { primaryLeft.v = false; return 'primary'; } return 'tonal'; };
-    const main = g.items.some(i => i.conflict) || !bulk ? takePrimary() : 'tonal';
+    // 화면에 채운 파란 주 버튼은 하나 — 되돌릴 수 있는 맨 위 단건 판정이 갖는다. 되돌릴 수 없는 일괄 승인은 주 버튼이 되지 않는다(UX 8차).
     const list = el('ul', 'items');
-    g.items.forEach(i => list.append(item(i, g.lane, i.conflict || !bulk ? main : 'tonal')));
+    g.items.forEach(i => list.append(item(i, g, primaryLeft)));
     card.append(list);
     if (bulk) {
       const foot = el('footer', 'card-foot');
-      const all = el('button', `btn ${takePrimary()} wide`, `Approve ${batch.length} held writes`);
-      armed(all, `bulk:${g.lane}`, `Approve ${batch.length} now`, 'confirm', foot, `Press again to write all ${batch.length} to Jira. This can't be undone.`, () => {
+      const all = el('button', 'btn tonal wide', `Approve ${batch.length} held writes`);
+      const conflicts = g.items.filter(i => i.conflict).length;
+      const over = g.items.filter(i => !i.conflict && !pending.has(i.id)).length - batch.length;
+      const note = el('p', 'foot-note', conflicts > 0 ? 'The conflict above is not included — decide it on its own.'
+        : over > 0 ? `The next ${over} come after these ${batch.length}.` : 'Each one is written to Jira and counts toward autonomy.');
+      const keys = batch.map(i => i.issueKey ?? i.what).join(' · ');
+      armed(all, `bulk:${g.lane}`, `Approve ${batch.length} now`, 'confirm', note, `Press again to write ${keys} to Jira. This can't be undone.`, () => {
         const ids = batch.filter(i => !pending.has(i.id)).map(i => i.id); // 확정 순간에 다시 걸러 낸다
         if (ids.length > 0) void act(`Approved ${ids.length} writes to Jira`, () => api.judgeMany(ids, 'approved'), g.lane, batch.filter(i => ids.includes(i.id)).map(i => i.what).join('\n'));
       });
-      const conflicts = g.items.filter(i => i.conflict).length;
-      const over = g.items.filter(i => !i.conflict && !pending.has(i.id)).length - batch.length;
-      const note = conflicts > 0 ? 'The conflict above is not included — decide it on its own.'
-        : over > 0 ? `The next ${over} come after these ${batch.length}.` : 'Each one is written to Jira and counts toward autonomy.';
-      foot.append(all, el('p', 'foot-note', note));
+      foot.append(all, note);
       card.append(foot);
     }
     return card;
@@ -242,7 +261,9 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
     let said = result?.text ?? '';
     if (result?.before !== undefined) {
       const after = s.lanes.find(l => l.lane === result!.lane);
-      if (after) said += `. Approvals to autonomy: ${result.before}\u00a0→\u00a0${after.needed - after.approved}`;
+      // 변화량만 말한다(카드 머리에 같은 숫자가 이미 있다 — UX 8차)
+      const d = after ? (after.needed - after.approved) - result.before : 0;
+      if (d !== 0) said += ` · ${d > 0 ? '+' : '\u2212'}${Math.abs(d)} to autonomy`;
     }
     const saidLane = s.empty ? undefined : result?.lane; // 다 비면 결과는 맨 위 한 줄로
     result = null;
@@ -281,7 +302,11 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
       const sec = el('details', 'card lanes');
       sec.open = !window.matchMedia('(max-width: 520px)').matches;
       const sum = el('summary', 'lanes-summary');
-      sum.append(el('h2', 'card-title', `All lanes (${s.lanes.length})`));
+      const auto = s.lanes.filter(l => l.state === 'autonomous').length;
+      const label = el('span', 'lanes-label');
+      label.append(el('h2', 'card-title', 'All lanes'), el('span', 'lanes-sub', `${s.lanes.length} lanes · ${auto} autonomous`));
+      const chev = el('span', 'chev', '›'); chev.setAttribute('aria-hidden', 'true');
+      sum.append(label, chev);
       sec.append(sum);
       const table = el('table');
       const head = el('tr');

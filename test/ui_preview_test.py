@@ -1,6 +1,6 @@
 """승인 화면 실브라우저 시험 — 미리보기(실제 애플리케이션 로직 + 메모리 저장소)를 Playwright로 조작한다.
 실행: npm run ui && python3 test/ui_preview_test.py  (SPEC 「관문 3」 UI 수용기준 · UX 3차 막힘 2건의 회귀 시험)"""
-import pathlib, sys
+import pathlib, re, sys
 from playwright.sync_api import sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent / 'static/approval/preview'
@@ -38,7 +38,7 @@ with sync_playwright() as p:
     check('1.5초 간격 연속 승인 2건 → 둘 다 쓰임(막힘 1 회귀)', writes(pg) == w0 + 2 and waiting(pg) == '2')
     check('결과 한 줄은 칸 카드 안 · 화면 안', pg.locator(f'{LANE} .card-status').count() == 1)
     st = pg.locator(f'{LANE} .card-status').inner_text()
-    check('승인 결과에도 남은 승인 전·후 숫자', '→' in st.split('\n')[0])
+    check('승인 결과는 변화량만(−1 to autonomy — 카드 머리 숫자 반복 안 함, UX 8차)', bool(re.search(r'−1 to autonomy', st.split('\n')[0])))
     check('쓰인 초안의 옛 Undone 줄은 지워짐', 'Undone' not in st)
     check('결과 줄 누적(앞 결과가 남음)', pg.locator(f'{LANE} .card-status .status-line').count() >= 2)
     check('콘솔 오류 0 (390)', not errs)
@@ -51,7 +51,7 @@ with sync_playwright() as p:
     check('승인 두 번 탭이 Undo를 누르지 않음 → 쓰기 1', writes(pg) == w0 + 1)
     pg.locator('li.item.conflict').get_by_role('button', name='Keep decision').click(); pg.wait_for_timeout(5500)
     st = pg.locator('section.card[data-lane="triage-bot/transition/PAY"] .card-status').inner_text()
-    check('결정 유지 결과에 남은 승인 변화(→) 표시', '→' in st)
+    check('결정 유지 결과에 남은 승인 변화량(+N to autonomy)', bool(re.search(r'\+\d+ to autonomy', st)))
     check('콘솔 오류 0 (390 두 번 탭)', not errs)
     pg.close()
 
@@ -77,5 +77,45 @@ with sync_playwright() as p:
     check('대기 건을 「not included」로 세지 않음', 'not included' not in pg.locator(f'{LANE}').inner_text())
     check('채운 파란 주 버튼은 하나', pg.locator('.btn.primary').count() <= 1)
     check('콘솔 오류 0 (1280)', not errs)
+    # ── UX 8차(검수 r3 고칠 것 5) ──
+    pg, errs = open_page(b, {'width': 1280, 'height': 800})
+    hint = pg.locator('li.item.conflict .item-hint').inner_text()
+    check('8-1 충돌 행: 누르기 전에 유지 대가를 숫자로(22 → 33 꼴)', bool(re.search(r'\d+\s→\s\d+', hint)))
+    why = pg.locator('li.item.conflict .item-why').inner_text()
+    check('8-5 충돌 사유는 한 줄(결정 id) · 원문은 펼치기', len(why) <= 48 and 'WF-1' in why and pg.locator('li.item.conflict details.rule').count() == 1)
+    vis = pg.evaluate("() => [...document.querySelectorAll('li.item')].filter(e => { const r = e.getBoundingClientRect(); return r.bottom <= innerHeight; }).length")
+    check(f'8-5 PC 1280×800 첫 화면 초안 ≥3 (실측 {vis})', vis >= 3)
+    row = pg.locator('li.item.conflict'); h0 = row.bounding_box()['height']
+    row.get_by_role('button', name='Override').click(); pg.wait_for_timeout(100)
+    h1 = row.bounding_box()['height']
+    check(f'8-5 확정 안내가 아래를 밀지 않음(행 높이 {h0:.0f}→{h1:.0f})', abs(h1 - h0) < 2)
+    pg.wait_for_timeout(5300)
+    pg.locator('li.item[data-draft="draft-1"]').get_by_role('button', name='Reject').click()
+    check('8-1 거절 대기 문장에도 숫자(4 → 15 꼴)', bool(re.search(r'\d+\s→\s\d+', pg.locator('li.item[data-draft="draft-1"] .pending-text').inner_text())))
+    pg.locator('li.item[data-draft="draft-1"]').get_by_role('button', name='Undo').click(force=True); pg.wait_for_timeout(600)
+    pg.locator('li.item[data-draft="draft-1"]').get_by_role('button', name='Undo').click(); pg.wait_for_timeout(300)
+    pg.locator('li.item.conflict').get_by_role('button', name='Keep decision').click(); pg.wait_for_timeout(5500)
+    check('8-4 다른 칸을 판정하면 지나간 Undone 줄은 지워짐', 'Undone' not in pg.locator(LANE).inner_text())
+    check('8-2 충돌이 끝나도 일괄 승인은 주 버튼이 아님', pg.locator('.card-foot .btn.primary').count() == 0)
+    check('8-2 주 버튼 1개는 되돌릴 수 있는 단건 판정', pg.locator('li.item .btn.primary').count() == 1 and pg.locator('.btn.primary').count() == 1)
+    bg = pg.locator('.card-status').first.evaluate('e => getComputedStyle(e).backgroundColor')
+    check(f'8-4 결과 줄은 회색 상자가 아님({bg})', bg in ('rgba(0, 0, 0, 0)', 'transparent', 'rgb(255, 255, 255)'))
+    bulk = pg.locator(f'{LANE} .card-foot .btn'); bulk.click(); pg.wait_for_timeout(1200)
+    bt = bulk.inner_text(); foot = pg.locator(f'{LANE} .card-foot')
+    check(f'8-2 일괄 확정 대기는 초읽기({bt})', bool(re.search(r'Approve 3 now · \ds', bt)))
+    check('8-2 확정 대기 모양이 바뀜(흰 바탕·테두리)', bulk.evaluate('e => getComputedStyle(e).backgroundColor') == 'rgb(255, 255, 255)')
+    check('8-2 확정 안내에 대상 이슈 키', all(k in foot.inner_text() for k in ('PAY-12', 'PAY-15', 'PAY-18')))
+    check('8-5 일괄 확정 대기 때 보조 문장은 한 줄만', foot.locator('p').count() == 1)
+    pg.wait_for_timeout(4500)
+    summ = pg.locator('.lanes-summary')
+    check('8-3 접힘 칸 표에 펼침 표시·한 줄 요약', summ.locator('.chev').count() == 1 and 'autonomous' in summ.inner_text())
+    check('콘솔 오류 0 (8차 1280)', not errs)
+    pg.close()
+    pg, errs = open_page(b, {'width': 390, 'height': 844})
+    vis = pg.evaluate("() => [...document.querySelectorAll('li.item')].filter(e => { const r = e.getBoundingClientRect(); return r.bottom <= innerHeight; }).length")
+    check(f'8-5 390×844 첫 화면 초안 ≥2 (실측 {vis})', vis >= 2)
+    check('8-3 390에서 접힌 칸 표 요약 보임', 'lanes' in pg.locator('.lanes-summary').inner_text())
+    check('콘솔 오류 0 (8차 390)', not errs)
+    pg.close()
     b.close()
 sys.exit(1 if fails else 0)

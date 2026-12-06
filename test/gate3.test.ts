@@ -145,3 +145,25 @@ test('화면 모델 r3: 상단 숫자에 결정과 부딪히는 초안 수', () 
   });
   assert.equal(screen.conflicts, 1);
 });
+
+test('UX 8차: 칸 현황에 거절 뒤 남은 승인(대가를 누르기 전에) · 충돌은 결정 id 한 줄 + 원문 분리', async () => {
+  const f = fakes();
+  const s = new ProbationService(f.ports);
+  f.setLedger({ [lanePAY]: { approved: 18, rejected: 0, revocations: 0 } });
+  await s.requestWrite(ask('PAY-7'));
+  const q = await s.queue();
+  const l = q.lanes.find(x => x.lane === lanePAY)!;
+  assert.equal(l.toRelease, 4);
+  assert.equal(l.afterReject, approvalsToRelease({ approved: 18, rejected: 1, revocations: 0 }, DEFAULT_POLICY));
+  assert.ok((l.afterReject ?? 0) > l.toRelease);
+  const g = toScreen(q).groups[0];
+  assert.equal(g.afterReject, l.afterReject);
+  assert.equal(g.toGo, 4);
+  const c = toScreen({
+    drafts: [{ id: 'c', reason: 'conflict:WF-1', createdAt: '', payload: { body: 'x' }, request: { agentId: 'b', kind: 'comment', area: 'PAY', issueKey: 'PAY-1', target: {} } }],
+    lanes: [{ lane: 'b/comment/PAY', agentId: 'b', kind: 'comment', area: 'PAY', state: 'probation', approved: 0, rejected: 0, lowerBound: 0, toRelease: 22, revocations: 0, pending: 1 }],
+    decisions: { 'WF-1': { id: 'WF-1', area: 'PAY', kinds: ['comment'], when: {}, rule: "Won't Fix stays closed" } },
+  }).groups[0].items[0];
+  assert.equal(c.decisionId, 'WF-1');
+  assert.equal(c.rule, "Won't Fix stays closed");
+});
