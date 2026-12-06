@@ -65,12 +65,14 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
     const originalHint = hint.textContent ?? '';
     let timer: ReturnType<typeof setTimeout> | undefined;
     let tick: ReturnType<typeof setInterval> | undefined;
+    // 확정 대기 동안 버튼 폭을 고정한다 — 글자가 길어져 두 번째 누를 자리가 밀리던 결함(UX 9차)
     const label = (at: number) => { btn.textContent = `${confirmText} · ${Math.max(1, Math.ceil((ARM_MS - (Date.now() - at)) / 1000))}s`; };
     const disarm = () => {
-      armedAt.delete(key); clearInterval(tick); btn.dataset.armed = ''; btn.classList.remove(cls); btn.textContent = original;
+      armedAt.delete(key); clearInterval(tick); btn.dataset.armed = ''; btn.classList.remove(cls); btn.textContent = original; btn.style.width = '';
       hint.textContent = originalHint; hint.classList.remove('arm-hint'); hint.removeAttribute('role');
     };
     const arm = (at: number) => {
+      if (!btn.style.width) btn.style.width = `${btn.getBoundingClientRect().width}px`;
       btn.dataset.armed = 'true'; btn.classList.add(cls); label(at);
       hint.textContent = hintText; hint.classList.add('arm-hint'); hint.setAttribute('role', 'status');
       tick = setInterval(() => { if (btn.isConnected) label(at); else clearInterval(tick); }, 250);
@@ -178,7 +180,7 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
       const u = el('button', 'btn secondary', `Undo · ${secsLeft(p)}s`);
       u.dataset.undo = i.id;
       u.addEventListener('click', () => undo(i.id));
-      actions.append(el('span', 'pending-text', p.verb === 'Approving' ? 'Approving…' : `${p.verb}… ${cost(g) ? `${cost(g)} to autonomy` : 'this lane will need more approvals'}`), u);
+      actions.append(el('span', 'pending-text', p.verb === 'Approving' ? 'Approving…' : `${p.verb}… ${cost(g) ? `approvals to go ${cost(g)}` : 'this lane will need more approvals'}`), u);
       row.append(body, actions);
       return row;
     }
@@ -189,7 +191,7 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
     const approve = el('button', `btn ${i.conflict ? 'secondary' : main}`, i.conflict ? 'Override' : 'Approve');
     if (i.conflict) {
       const decisionId = i.decisionId ?? 'decision';
-      armed(approve, `override:${i.id}`, `Override ${decisionId}`, 'danger', hint!, `Press again to write. Can't be undone.`, () => void act(`Overrode ${decisionId} — ${i.what} written to Jira`,
+      armed(approve, `override:${i.id}`, 'Confirm', 'danger', hint!, `Confirm overrides ${decisionId}. Can't be undone.`, () => void act(`Overrode ${decisionId} — ${i.what} written to Jira`,
         () => api.judge(i.id, 'approved'), lane, i.what));
       actions.append(approve, reject);
     } else {
@@ -233,7 +235,7 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
       const note = el('p', 'foot-note', conflicts > 0 ? 'The conflict above is not included — decide it on its own.'
         : over > 0 ? `The next ${over} come after these ${batch.length}.` : 'Each one is written to Jira and counts toward autonomy.');
       const keys = batch.map(i => i.issueKey ?? i.what).join(' · ');
-      armed(all, `bulk:${g.lane}`, `Approve ${batch.length} now`, 'confirm', note, `Press again to write ${keys} to Jira. This can't be undone.`, () => {
+      armed(all, `bulk:${g.lane}`, 'Confirm', 'confirm', note, `Confirm writes ${keys} to Jira. This can't be undone.`, () => {
         const ids = batch.filter(i => !pending.has(i.id)).map(i => i.id); // 확정 순간에 다시 걸러 낸다
         if (ids.length > 0) void act(`Approved ${ids.length} writes to Jira`, () => api.judgeMany(ids, 'approved'), g.lane, batch.filter(i => ids.includes(i.id)).map(i => i.what).join('\n'));
       });
@@ -261,9 +263,9 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
     let said = result?.text ?? '';
     if (result?.before !== undefined) {
       const after = s.lanes.find(l => l.lane === result!.lane);
-      // 변화량만 말한다(카드 머리에 같은 숫자가 이미 있다 — UX 8차)
-      const d = after ? (after.needed - after.approved) - result.before : 0;
-      if (d !== 0) said += ` · ${d > 0 ? '+' : '\u2212'}${Math.abs(d)} to autonomy`;
+      // 남은 승인 앞뒤 숫자로 말한다 — 「+11 to autonomy」는 좋은 소식처럼 거꾸로 읽혔다(UX 9차, 검수 3/3)
+      const now = after ? after.needed - after.approved : result.before;
+      if (now !== result.before) said += ` · approvals to go ${result.before}\u00a0→\u00a0${now}`;
     }
     const saidLane = s.empty ? undefined : result?.lane; // 다 비면 결과는 맨 위 한 줄로
     result = null;
