@@ -72,7 +72,7 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
       hint.textContent = originalHint; hint.classList.remove('arm-hint'); hint.removeAttribute('role');
     };
     const arm = (at: number) => {
-      if (!btn.style.width) btn.style.width = `${btn.getBoundingClientRect().width}px`;
+      if (!btn.style.width) btn.style.width = `${btn.offsetWidth}px`; // 눌림 축소(scale) 전 폭
       btn.dataset.armed = 'true'; btn.classList.add(cls); label(at);
       hint.textContent = hintText; hint.classList.add('arm-hint'); hint.setAttribute('role', 'status');
       tick = setInterval(() => { if (btn.isConnected) label(at); else clearInterval(tick); }, 250);
@@ -180,7 +180,8 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
       const u = el('button', 'btn secondary', `Undo · ${secsLeft(p)}s`);
       u.dataset.undo = i.id;
       u.addEventListener('click', () => undo(i.id));
-      actions.append(el('span', 'pending-text', p.verb === 'Approving' ? 'Approving…' : `${p.verb}… ${cost(g) ? `approvals to go ${cost(g)}` : 'this lane will need more approvals'}`), u);
+      // 충돌 행은 위 안내에 이미 숫자가 있다 — 같은 행에 두 번 말하지 않는다(UX 10차)
+      actions.append(el('span', 'pending-text', p.verb === 'Approving' || i.conflict ? `${p.verb}…` : `${p.verb}… ${cost(g) ? `approvals to go ${cost(g)}` : 'this lane will need more approvals'}`), u);
       row.append(body, actions);
       return row;
     }
