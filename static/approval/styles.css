@@ -61,7 +61,7 @@ td.num { font-variant-numeric: tabular-nums; }
 .empty-text { margin: 0 0 16px; }
 @media (hover: hover) { .btn:hover { filter: brightness(0.96); } }
 .btn:active { transform: scale(0.98); }
-.card-status { margin: 12px 0 0; padding: 4px 0 4px 12px; border-left: 3px solid var(--blue); background: transparent; color: var(--text); font-size: 15px; }
+.card-status { margin: 12px 0 0; padding: 4px 0 4px 12px; border-left: 4px solid var(--blue); background: transparent; color: var(--text); font-size: 15px; }
 .page-status { margin: 0 0 24px; padding: 12px 16px; border-radius: 12px; background: #fff; border-left: 4px solid var(--blue); color: var(--text); font-size: 15px; }
 .item.pending .item-body { opacity: .45; }
 .pending-text { color: var(--sub); font-size: 15px; align-self: center; }
@@ -81,12 +81,12 @@ td.num { font-variant-numeric: tabular-nums; }
 
 .item { flex-wrap: wrap; }
 .item > .arm-hint { flex-basis: 100%; margin: 0; }
-.lanes-summary { cursor: pointer; list-style: none; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -8px; padding: 8px; border-radius: 12px; }
-.lanes-label { display: flex; flex-direction: column; gap: 2px; }
+.lanes-summary { cursor: pointer; list-style: none; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lanes-label { display: flex; flex-direction: column; gap: 4px; }
 .lanes-sub { font-size: 14px; color: var(--sub); }
 .chev { font-size: 24px; line-height: 1; color: var(--mute); transform: rotate(90deg); transition: transform .2s; }
 .lanes[open] .chev { transform: rotate(-90deg); }
-@media (hover: hover) { .lanes-summary:hover { background: var(--bg); } }
+@media (hover: hover) { .lanes-summary:hover .card-title { text-decoration: underline; } .lanes-summary:hover .chev { color: var(--text); } }
 .lanes-summary:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 .rule summary { cursor: pointer; list-style: none; }
 .rule summary::-webkit-details-marker { display: none; }
