@@ -21,7 +21,8 @@ export interface StandingDecision {
 
 export interface ReleasePolicy {
   z: number; minLowerBound: number; minVerdicts: number;
-  /** 표본 검토: 수습 칸에서 N건 중 1건만 초안(첫 건 포함), 나머지는 반영. 없거나 1이면 전부 초안. 낮은 위험 종류용(D13). */
+  /** 표본 검토: 수습 칸에서 N건 중 1건꼴만 초안(첫 건은 항상), 나머지는 반영. 없거나 1이면 전부 초안. 낮은 위험 종류용(D13).
+   *  거절·되돌림이 한 번이라도 있는 칸은 전부 검토로 돌아간다. */
   spotCheckEvery?: number;
 }
 export interface Policies { default: ReleasePolicy; byKind?: Partial<Record<WriteKind, ReleasePolicy>>; }
@@ -77,6 +78,7 @@ export function revoke(l: Ledger, r: WriteRequest): Ledger {
 
 export function decide(
   l: Ledger, r: WriteRequest, decisions: readonly StandingDecision[], policies: Policies = DEFAULT_POLICIES,
+  roll?: number,                      // [0,1) 난수 — 주면 표본이 고정 주기가 아니다(없으면 N건마다, 재생용)
 ): Decision {
   const conflict = findConflict(r, decisions);
   if (conflict) return { action: 'draft', reason: `conflict:${conflict.id}`, ledger: revoke(l, r) };
@@ -84,9 +86,11 @@ export function decide(
   const every = policyFor(policies, r.kind).spotCheckEvery ?? 1;
   if (every <= 1) return { action: 'draft', reason: 'probation', ledger: l };
   const rec = lane(l, r);
+  if (rec.rejected > 0 || rec.revocations > 0) return { action: 'draft', reason: 'probation', ledger: l };
   const seen = rec.seen ?? 0;
   const next = { ...l, [laneKey(r)]: { ...rec, seen: seen + 1 } };
-  return seen % every === 0
+  const sampled = seen === 0 || (roll === undefined ? seen % every === 0 : roll < 1 / every);
+  return sampled
     ? { action: 'draft', reason: 'probation', ledger: next }
     : { action: 'apply', reason: 'spot-check', ledger: next };
 }

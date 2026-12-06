@@ -113,6 +113,17 @@ export function makeHandlers(svc: ProbationService, access: Access, registry: Ag
         await mustJudge(ctx, [id]);
         return svc.judgeDraft(id, verdict);
       },
+      // D13: 표본 검토로 바로 반영된(또는 자율 칸의) 쓰기를 사람이 되돌렸다고 기록 → 그 칸은 전부 검토로.
+      async rejectApplied(p: { lane?: unknown; issueKey?: unknown }, ctx?: CallerContext) {
+        const [agentId, kind, area, ...rest] = need(p?.lane, 'lane').split('/');
+        if (!agentId || !area || rest.length || !KINDS.includes(kind as WriteKind)) throw new Error('bad lane (agent/kind/area)');
+        const who = ctx?.accountId;
+        if (!who || !(await access.canJudge(who, area))) throw new Error(`not allowed to reject writes in ${area}`);
+        if (who === agentId) throw new Error('not allowed: cannot reject own lane');
+        const issueKey = typeof p.issueKey === 'string' && p.issueKey ? p.issueKey : '-';
+        await svc.rejectApplied({ agentId, kind: kind as WriteKind, area, issueKey });
+        return { rejected: p.lane };
+      },
       listAgents: () => registry.list(),
       async registerAgent(p: { accountId?: unknown }, ctx?: CallerContext) {
         const id = need(p.accountId, 'accountId');

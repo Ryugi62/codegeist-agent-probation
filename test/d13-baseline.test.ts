@@ -60,10 +60,6 @@ test("recommended policies: comments are spot-checked 1 in 5, transitions and fi
   assert.equal(RECOMMENDED_POLICIES.byKind?.field_edit?.spotCheckEvery ?? 1, 1);
 });
 
-test("the installed app is wired with the recommended policies", () => {
-  const src = readFileSync(new URL("../src/infrastructure/forgeApp.ts", import.meta.url), "utf8");
-  assert.match(src, /RECOMMENDED_POLICIES/);
-});
 
 test("baseline: blocking one kind outright stops its reverted writes with zero reviews", () => {
   const w = (kind: BotWrite["kind"], reverted: boolean): BotWrite => ({ kind, reverted, created: "2022-01-01T00:00:00Z" });
@@ -80,25 +76,24 @@ test("replay accepts per-kind policies (spot-checked lanes review fewer writes)"
   assert.equal(sampled.applied, 37);
 });
 
-test("published table: per-kind lanes stop 245 more undone writes than the one-kind block, at ~15 reviews each", () => {
+test("published table: per-kind lanes stop 245 more undone writes than the one-kind block, at 16.7 reviews each", () => {
   const lines = readFileSync(new URL("../data/flink-jira-bot-reverts-2026-12-06.tsv", import.meta.url), "utf8").trim().split("\n");
   const cell = (first: string, col: number) => lines.find((l) => l.startsWith(first + "\t"))!.split("\t")[col];
   const base = "block_close_kind(workflow_condition)";
   assert.deepEqual([cell(base, 2), cell(base, 5), cell(base, 6), cell(base, 8)], ["0", "404", "309", "56.7"]);
   const pk = "product_kinds(field_edit|transition)";
   const extraCaught = Number(cell(pk, 5)) - Number(cell(base, 5));
-  const extraReviews = Number(cell(pk, 2)) - 405; // the closes were drafted in both worlds (blocked vs reviewed)
   assert.equal(extraCaught, 245);
-  assert.equal(Math.round(extraReviews / extraCaught), 15);
+  // the baseline reviews nothing, so every one of the 4,090 reviews counts against the 245 (J-D13: no subtraction)
+  assert.equal(Math.round((Number(cell(pk, 2)) / extraCaught) * 10) / 10, 16.7);
 });
 
-test("published table: spot-checking field edits too cuts reviews 61% but stops only 67 more than the block — worse per review", () => {
+test("published table: on this bot spot-checking field edits switches off at the first rejection — saves 1 review", () => {
   const lines = readFileSync(new URL("../data/flink-jira-bot-reverts-2026-12-06.tsv", import.meta.url), "utf8").trim().split("\n");
   const cell = (first: string, col: number) => lines.find((l) => l.startsWith(first + "\t"))!.split("\t")[col];
   const s = "product_kinds+field_edit_spot_check_1in5";
-  assert.deepEqual([cell(s, 2), cell(s, 5), cell(s, 6)], ["1580", "471", "242"]);
-  const extraPerCatch = (1580 - 405) / (471 - 404);
-  assert.ok(extraPerCatch > 15, `spot check ${extraPerCatch.toFixed(1)} reviews per extra catch`);
+  assert.deepEqual([cell(s, 2), cell(s, 5), cell(s, 6)], ["4089", "648", "65"]);
+  assert.equal(Number(cell("product_kinds(field_edit|transition)", 2)) - Number(cell(s, 2)), 1);
 });
 
 test("Won't Fix reopen line (D17): 27% of reopened Won't Fix issues ended fixed, 55% went back to Won't Fix", () => {

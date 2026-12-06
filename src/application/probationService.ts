@@ -22,7 +22,7 @@ export interface Ports {
   jira: { snapshot(issueKey: string): Promise<Record<string, string>>; apply(r: WriteRequest, p: WritePayload): Promise<void> };
   audit: { append(e: AuditEntry): Promise<void> };
   agents: { isAgent(accountId: string): Promise<boolean> };
-  clock: { now(): string; newId(): string };
+  clock: { now(): string; newId(): string; random?(): number };
 }
 
 export interface LaneView {
@@ -131,7 +131,7 @@ export class ProbationService {
 
   private async judge(req: WriteRequest) {
     const [ledger, decisions] = await Promise.all([this.p.ledger.load(), this.p.decisions.forArea(req.area)]);
-    const d = decide(ledger, req, decisions, this.policies);
+    const d = decide(ledger, req, decisions, this.policies, this.p.clock.random?.());
     if (d.ledger !== ledger) await this.p.ledger.save(d.ledger);
     return d;
   }

@@ -2,7 +2,7 @@
 import api, { assumeTrustedRoute } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import Resolver from '@forge/resolver';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, randomInt } from 'node:crypto';
 import { ProbationService } from '../application/probationService.ts';
 import { RECOMMENDED_POLICIES } from '../domain/probation.ts';
 import { makeJiraPort } from '../adapters/jiraRest.ts';
@@ -16,7 +16,7 @@ const service = new ProbationService({
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     ...(init?.body ? { body: init.body } : {}),
   })),
-  clock: { now: () => new Date().toISOString(), newId: () => randomUUID() },
+  clock: { now: () => new Date().toISOString(), newId: () => randomUUID(), random: () => randomInt(0, 2 ** 31) / 2 ** 31 },
 }, RECOMMENDED_POLICIES);
 const kvAdapter = { get: (k: string) => kvs.get(k), set: (k: string, v: unknown) => kvs.set(k, v as any), delete: (k: string) => kvs.delete(k) };
 // 승인자 권한(D6): 판정을 누른 사람 신분(asUser)으로 Jira mypermissions를 묻는다 — 앱 권한(asApp)으로 판단하지 않는다.
@@ -43,6 +43,7 @@ resolver.define('listDrafts', () => h.resolvers.listDrafts());
 resolver.define('judgeDraft', ({ payload, context }: { payload: unknown; context: { accountId?: string } }) => h.resolvers.judgeDraft(payload as { draftId?: string; verdict?: string }, context));
 resolver.define('queue', () => h.resolvers.queue());
 resolver.define('judgeMany', ({ payload, context }: { payload: unknown; context: { accountId?: string } }) => h.resolvers.judgeMany(payload as { draftIds?: unknown; verdict?: string }, context));
+resolver.define('rejectApplied', ({ payload, context }: { payload: unknown; context: { accountId?: string } }) => h.resolvers.rejectApplied(payload as { lane?: unknown; issueKey?: unknown }, context));
 resolver.define('listAgents', () => h.resolvers.listAgents());
 resolver.define('registerAgent', ({ payload, context }: { payload: unknown; context: { accountId?: string } }) => h.resolvers.registerAgent(payload as { accountId?: unknown }, context));
 resolver.define('listDecisions', ({ payload }: { payload: unknown }) => h.resolvers.listDecisions(payload as { area?: unknown }));

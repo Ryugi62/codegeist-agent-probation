@@ -1,7 +1,7 @@
 # Agent Probation — AI agents earn write autonomy in Jira, one lane at a time
 
 Codegeist 2026 entry (Atlassian Forge). Every write an AI agent makes in Jira starts as a **draft** a human approves
-(comments, the lowest-risk kind, are spot-checked 1 in 5 by default — see below).
+(exception: comments are spot-checked about 1 in 5 until the lane's first rejection — see below).
 Approvals are counted per **lane** = *calling account × write kind × project*. When a lane's approval record is strong
 enough (Wilson lower bound ≥ 0.85, at least 20 verdicts — 22 straight approvals), that lane — and only that lane —
 writes directly. A rejection, or a write that conflicts with a standing decision (e.g. "don't reopen Won't Fix issues"),
@@ -12,7 +12,7 @@ sends the lane back to probation and resets its record.
 ## Status (honest)
 | Item | State |
 |---|---|
-| Domain + application + Forge adapters | done — `npm test` 95/95, `npm run e2e` 51 checks, `@forge/manifest` validation passes, `tsc` 0 errors |
+| Domain + application + Forge adapters | done — `npm test` 100/100, `npm run e2e` 51 checks, `@forge/manifest` validation passes, `tsc` 0 errors |
 | Forge modules | Rovo action + `rovo:mcp` tool · Jira workflow validator · issue comment trigger · Forge KVS storage · Custom UI approval page |
 | Live install on an Atlassian site | **not yet** — `app.id` in `manifest.yml` is a placeholder until `forge register` |
 | Demo video | not yet |
@@ -20,6 +20,8 @@ sends the lane back to probation and resets its record.
 ## Where it can and cannot stop a write
 - **Stops before the write**: writes made through this app's Rovo action / MCP tool, and workflow transitions by agent accounts (workflow validator).
 - **Cannot stop**: an agent writing with its own REST token. The app detects it after the fact (comment trigger) and puts that lane back on probation.
+- A person with edit rights in the project (never the lane's own account) can record that an already-applied write was
+  undone (`rejectApplied` resolver) — that lane goes back to probation, or, on probation, back to reviewing every write.
 - Standing decisions (e.g. `WF-1`: transitions while status is "Won't Fix") are registered by a Jira admin through the `registerDecision` / `removeDecision` resolvers. A write that matches one is held as a draft **even in an autonomous lane**, and that lane goes back to probation. With no decision registered, nothing conflicts.
 - The lane identity is the **calling account from the Forge invocation context**, never an input field — an agent cannot claim another lane's autonomy. Give each agent its own service account to track agents separately.
 
@@ -28,7 +30,7 @@ sends the lane back to probation and resets its record.
   coding-agent setup, not a Jira team — over 86 days, 2,373 agent actions that permissions allowed were stopped by 36
   standing rules, and 5 rule kinds made up 61%. It is why the rule is per *kind*; it says nothing about Jira rates.
 - `data/apache-wontfix-counts-2026-11-25.tsv` — public Apache Jira: **49,805** issues were Won't Fix at some point and
-  **4,748** were reopened after it. Reopening is usually *not* a reversal of the decision: only **1,293 (27%)** of those
+  **4,748** were also Reopened at some point (the query cannot tell the order). Reopening is usually *not* a reversal of the decision: only **1,293 (27%)** of those
   ended Fixed/Done/Implemented/Resolved, while **2,625 (55%)** went back to Won't Fix. A write against a standing decision
   is mostly the decision holding — that is why a conflict always waits for a human, even in an autonomous lane.
 - `data/flink-jira-bot-reverts-2026-12-06.tsv` — **a real Jira team's automation account.** The Apache Flink project ran
@@ -44,18 +46,20 @@ sends the lane back to probation and resets its record.
   | *baseline: workflow condition forbidding the bot's close* | 0 (405 closes never written) | 5,874 | 404 (56.7%) | 309 |
   | one lane for the whole bot | 5,590 (89%) | 689 | 688 (96.5%) | 25 |
   | **per write kind (this app)** | **4,090 (65%)** | **2,189** | **649 (91.0%)** | **64** |
-  | per write kind, field edits spot-checked 1 in 5 | 1,580 (25%) | 4,699 | 471 (66.1%) | 242 |
+  | per write kind, field edits spot-checked 1 in 5 | 4,089 (65%) | 2,190 | 648 (90.9%) | 65 |
 
   **The honest value is the gap over the baseline, not 91%.** Forbidding one kind is free and stops 404 undone writes —
   but only if you knew *in advance* that auto-close would go bad (here it was rolled back months later). Per-kind lanes
-  need no such foresight and stop **245 more** undone writes (priority drops, unassigns), at **3,685 extra reviews —
-  about 15 reviews per extra write stopped**. Those 245 are low-harm writes, so for kinds like these the cost is real.
-  Spot-checking field edits 1 in 5 cuts reviews by 61% but stops only 67 more than the baseline (17.5 reviews each) —
-  worse per review, so field edits stay fully reviewed and only comments are spot-checked by default
-  (`RECOMMENDED_POLICIES` in `src/domain/probation.ts`; a spot-checked write that is undone later counts as a rejection).
+  need no such foresight and stop **245 more** undone writes (priority drops, unassigns), at **4,090 reviews against 0 —
+  16.7 reviews per extra write stopped**. Those 245 are low-harm writes, so for kinds like these the cost is real.
+  Spot checks (`spotCheckEvery` in `src/domain/probation.ts`) only cut reviews on a lane with a clean record: the first
+  rejection or revocation switches the lane back to reviewing every write, and the sample is drawn at random (not a
+  fixed cadence an agent could learn). On this bot, undone 5–8% of the time, field-edit lanes hit a rejection early, so
+  spot-checking them saved **1 review** — the last row. The installed default (`RECOMMENDED_POLICIES`) spot-checks only
+  comments; that comments are low-risk (additive, deletable) is a design assumption — this bot wrote no comments.
   Per-kind lanes let the bot earn **3.2× more autonomous writes** than one shared lane, for 5.5 points less catch.
-  In every lane setup the auto-close kind was never released (0 of 405 written autonomously), each slipped write sent
-  its lane back to probation (64 revocations). Reproduce: `node scripts/analysis/bot-reverts.ts data/flink-jira-bot-changes-2026-12-06.jsonl flink-jira-bot`
+  In every lane setup the auto-close kind was never released (0 of 405 written autonomously); in the per-kind row each
+  slipped write sent its lane back to probation (64 revocations). Reproduce: `node scripts/analysis/bot-reverts.ts data/flink-jira-bot-changes-2026-12-06.jsonl flink-jira-bot`
   (raw changelog from the public REST API; people replaced by h1…h1102).
 - `test/data.test.ts` checks that these files add up to the numbers above.
 - Limits: every replay number comes from one bot in one project (a single path — treat it as provisional until more
