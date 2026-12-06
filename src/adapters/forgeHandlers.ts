@@ -23,6 +23,13 @@ export interface Access {
 export interface AgentRegistry { list(): Promise<string[]>; add(accountId: string): Promise<void>; }
 export interface CallerContext { accountId?: string; }
 
+// 증거표 D7: 신원은 액션 입력(모델이 뽑은 값 — 환각·사칭 가능)이 아니라 Forge가 넘기는 호출 문맥에서만 읽는다.
+export function callerOf(context: unknown): CallerContext {
+  const c = (context ?? {}) as { accountId?: unknown; principal?: { accountId?: unknown } };
+  const pick = (v: unknown) => (typeof v === 'string' && v.length > 0 ? v : undefined);
+  return { accountId: pick(c.accountId) ?? pick(c.principal?.accountId) };
+}
+
 export function makeHandlers(svc: ProbationService, access: Access, registry: AgentRegistry) {
   async function mustJudge(ctx: CallerContext | undefined, draftIds: string[]) {
     const who = ctx?.accountId;
@@ -34,9 +41,12 @@ export function makeHandlers(svc: ProbationService, access: Access, registry: Ag
     }
   }
   return {
-    // Rovo 액션 입력: agentId · kind · issueKey(생성이면 projectKey) · body|fieldsJson|transitionId|summary
-    async requestWriteAction(input: Record<string, any>) {
-      const agentId = need(input.agentId, 'agentId');
+    // Rovo 액션·MCP 도구 입력: kind · issueKey(생성이면 projectKey) · body|fieldsJson|transitionId|summary
+    // 칸의 에이전트 = 호출 문맥 accountId(D7). 입력 agentId가 오면 호출자와 같을 때만 받는다.
+    async requestWriteAction(input: Record<string, any>, ctx?: CallerContext) {
+      const agentId = ctx?.accountId;
+      if (!agentId) throw new Error('no caller identity');
+      if (input.agentId !== undefined && input.agentId !== agentId) throw new Error('agentId does not match caller');
       const kind = input.kind as WriteKind;
       if (!KINDS.includes(kind)) throw new Error(`unsupported kind: ${String(input.kind)}`);
       const issueKey = kind === 'create' ? need(input.projectKey, 'projectKey') : need(input.issueKey, 'issueKey');

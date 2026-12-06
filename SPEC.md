@@ -109,4 +109,16 @@ UX 검수 1차(3명, 62·63·72 · 막힘 0) 반영 규칙:
   - G 초안(PAY) / W PAY 권한 없는 사람이 승인 / T 거부(`not allowed`) · Jira 쓰기 0. W PAY 권한자 승인 / T 쓰기 1.
 - D8 에이전트 등록: 관리자 화면 리졸버 `registerAgent`(Jira `ADMINISTER` 권한자만)·`listAgents`. 같은 id 재등록은 1번으로.
   - G 미등록 계정 bot-new / W 워크플로 전환 / T 통과(사람 취급). W 관리자가 bot-new 등록 후 전환 / T 수습으로 막힘.
-- 남은 한계(D7): Rovo 액션의 `agentId`는 입력값이다 — 실사이트에서 액션 호출 문맥에 호출 계정이 실리는지 실측(계정 뒤) 전까지 「앱 MCP·액션 경로는 협조하는 에이전트용」으로 적는다.
+- ~~남은 한계(D7)~~ → 관문 4-선행 b에서 닫음.
+
+## 관문 4-선행 b — 칸 신원은 호출 문맥에서 (2026-12-06, 증거표 독립 판정 D7)
+근거: Forge rovo-action 문서 원문 「Your app should never rely on values passed as inputs to perform critical checks like authorization. If you need a user's `accountId` read it from the `context`.」(https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-action/, 2026-08-03 수정본, 12/06 열람).
+- 칸 키의 에이전트 = **핸들러 두 번째 인자(context)의 accountId**(`context.accountId`, 없으면 `context.principal.accountId`). 액션 입력 `agentId`는 manifest에서 뺀다.
+- 입력에 `agentId`가 와도 호출자와 다르면 거부(`does not match caller`) — 자율 칸 사칭으로 수습을 건너뛰는 길 0.
+- 호출자 신원이 없으면 거부(`no caller identity`) — 이름 없는 쓰기 0.
+- 집행 지점 ①을 manifest에 실재시킨다: `rovo:mcp` 모듈(Preview)이 `request-write` 액션을 도구로 노출 → Rovo Studio 맞춤 에이전트·MCP 호환 제3자 클라이언트가 같은 수습 관문을 지난다.
+  - G bot-a 칸 자율(승인 22) / W bot-b 문맥으로 입력 agentId=bot-a / T 거부 · Jira 쓰기 0 · 초안 0.
+  - G 같은 상태 / W bot-b 문맥, agentId 입력 없음 / T 칸 bot-b/comment/PAY 수습 → 초안 1.
+  - G 문맥 accountId 없음 / W 요청 / T 거부.
+  - G manifest / W 공식 검증기 / T valid · action inputs에 agentId 없음 · rovo:mcp tools ∋ request-write.
+- 남은 한계(정직): 문맥 accountId는 「에이전트를 부린 계정」이다 — 사람이 Rovo 에이전트로 쓰면 그 사람 칸, 에이전트 전용 계정(서비스 계정)이면 그 계정 칸. 문서에 호출 에이전트 key는 실리지 않는다(같은 페이지 null) → 칸은 계정 단위. 실사이트 문맥 필드 경로는 D1(계정) 뒤 실측.

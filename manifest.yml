@@ -7,11 +7,6 @@ modules:
       actionVerb: UPDATE
       description: "Gate an agent write (comment, field edit, transition, create): held as a draft until its lane (agent x kind x project) earns autonomy from human approvals (Wilson lower bound >= 0.85, min 20)."
       inputs:
-        agentId:
-          title: Agent id
-          type: string
-          required: true
-          description: Account id of the agent requesting the write
         kind:
           title: Write kind
           type: string
@@ -52,6 +47,11 @@ modules:
           type: string
           required: false
           description: Summary for create
+  rovo:mcp:
+    - key: probation-tools
+      name: Agent Probation tools
+      tools:
+        - request-write
   rovo:agent:
     - key: probation-steward
       name: Probation Steward

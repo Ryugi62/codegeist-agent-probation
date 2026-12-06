@@ -70,6 +70,8 @@ test('KV 저장소: 결정은 영역별 키, 에이전트 목록으로 신원 �
   assert.equal(await p.agents.isAgent('bot-a'), true); assert.equal(await p.agents.isAgent('human'), false);
 });
 
+// D7: 에이전트 신원은 호출 문맥에서 온다(입력 agentId 아님).
+const BOT_A = { accountId: 'bot-a' };
 function wired(status = 'Open') {
   const kv = memKv(); kv.m.set('agents', ['bot-a']);
   const j = fakeJira(status);
@@ -84,14 +86,14 @@ function wired(status = 'Open') {
 }
 test('Rovo 액션: 수습 칸 댓글 요청 → Jira 쓰기 0, 초안 id 반환 · 영역 = 이슈 키 앞부분', async () => {
   const { h, j } = wired();
-  const out = await h.requestWriteAction({ agentId: 'bot-a', kind: 'comment', issueKey: 'PAY-9', body: 'hi' });
+  const out = await h.requestWriteAction({ kind: 'comment', issueKey: 'PAY-9', body: 'hi' }, BOT_A);
   assert.equal(out.status, 'drafted'); assert.equal(out.draftId, 'd1');
   assert.deepEqual(j.calls.map(c => c.method), ['GET']);
 });
-test('Rovo 액션: 모르는 쓰기 종류·없는 agentId는 거부', async () => {
+test('Rovo 액션: 모르는 쓰기 종류·호출자 신원 없음은 거부', async () => {
   const { h } = wired();
-  await assert.rejects(() => h.requestWriteAction({ agentId: 'bot-a', kind: 'delete', issueKey: 'PAY-9' }), /kind/);
-  await assert.rejects(() => h.requestWriteAction({ kind: 'comment', issueKey: 'PAY-9' }), /agentId/);
+  await assert.rejects(() => h.requestWriteAction({ kind: 'delete', issueKey: 'PAY-9' }, BOT_A), /kind/);
+  await assert.rejects(() => h.requestWriteAction({ kind: 'comment', issueKey: 'PAY-9' }), /no caller identity/);
 });
 test('워크플로 검증기: 수습 에이전트 → result false · 사람 → true', async () => {
   const { h } = wired();
@@ -109,7 +111,7 @@ test('댓글 이벤트: 에이전트 계정이 앱 밖에서 쓴 댓글 → 칸 
 });
 test('승인 화면 리졸버: 목록 → 승인 → Jira 쓰기 1', async () => {
   const { h, j } = wired();
-  await h.requestWriteAction({ agentId: 'bot-a', kind: 'comment', issueKey: 'PAY-9', body: 'hi' });
+  await h.requestWriteAction({ kind: 'comment', issueKey: 'PAY-9', body: 'hi' }, BOT_A);
   assert.equal((await h.resolvers.listDrafts()).length, 1);
   await h.resolvers.judgeDraft({ draftId: 'd1', verdict: 'approved' });
   assert.equal(j.calls.filter(c => c.method === 'POST').length, 1);
@@ -130,7 +132,7 @@ function wiredWithAccess(allowed: Record<string, string[]>, admins: string[] = [
 }
 test('D6 승인 권한: 영역 쓰기 권한 없는 사람의 승인은 거부 · Jira 쓰기 0', async () => {
   const { h, j } = wiredWithAccess({ 'u-pay': ['PAY'] });
-  await h.requestWriteAction({ agentId: 'bot-a', kind: 'comment', issueKey: 'PAY-9', body: 'hi' });
+  await h.requestWriteAction({ kind: 'comment', issueKey: 'PAY-9', body: 'hi' }, BOT_A);
   await assert.rejects(() => h.resolvers.judgeDraft({ draftId: 'd1', verdict: 'approved' }, { accountId: 'u-ops' }), /not allowed/);
   assert.equal(j.calls.filter(c => c.method === 'POST').length, 0);
   await h.resolvers.judgeDraft({ draftId: 'd1', verdict: 'approved' }, { accountId: 'u-pay' });
@@ -138,7 +140,7 @@ test('D6 승인 권한: 영역 쓰기 권한 없는 사람의 승인은 거부 �
 });
 test('D6 승인 권한: 일괄 승인도 같은 검사 · 호출자 없음(accountId 비어 있음)은 거부', async () => {
   const { h } = wiredWithAccess({ 'u-pay': ['PAY'] });
-  await h.requestWriteAction({ agentId: 'bot-a', kind: 'comment', issueKey: 'PAY-9', body: 'hi' });
+  await h.requestWriteAction({ kind: 'comment', issueKey: 'PAY-9', body: 'hi' }, BOT_A);
   await assert.rejects(() => h.resolvers.judgeMany({ draftIds: ['d1'], verdict: 'approved' }, { accountId: 'u-ops' }), /not allowed/);
   await assert.rejects(() => h.resolvers.judgeDraft({ draftId: 'd1', verdict: 'approved' }, {}), /not allowed/);
 });

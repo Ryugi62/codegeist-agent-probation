@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { ProbationService } from '../application/probationService.ts';
 import { makeJiraPort } from '../adapters/jiraRest.ts';
 import { makeKvPorts, makeAgentRegistry } from '../adapters/kvStores.ts';
-import { makeHandlers } from '../adapters/forgeHandlers.ts';
+import { makeHandlers, callerOf } from '../adapters/forgeHandlers.ts';
 
 const service = new ProbationService({
   ...makeKvPorts({ get: (k) => kvs.get(k), set: (k, v) => kvs.set(k, v as any), delete: (k) => kvs.delete(k) }),
@@ -32,7 +32,8 @@ const access = {
 };
 const h = makeHandlers(service, access, makeAgentRegistry(kvAdapter));
 
-export const requestWrite = (payload: Record<string, unknown>) => h.requestWriteAction(payload);
+// Rovo 액션·MCP 도구 핸들러는 (payload, context)를 받는다 — 신원은 context에서만(D7).
+export const requestWrite = (payload: Record<string, unknown>, context?: unknown) => h.requestWriteAction(payload, callerOf(context));
 export const validate = (args: Record<string, unknown>) => h.validate(args);
 export const onCommented = (event: Record<string, unknown>) => h.onCommented(event);
 
