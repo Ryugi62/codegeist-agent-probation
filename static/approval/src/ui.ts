@@ -35,6 +35,9 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
   let order: string[] = [];                  // 칸 카드 순서를 판정 사이에 고정한다
   const lastPct = new Map<string, number>(); // 진행 막대를 이전 값에서 움직인다
   const pending = new Map<string, Pending>(); // 되돌리기 창 안의 단건 판정 — 다시 그려도 남는다
+  // 사용자가 펼치고 접은 상태 — 다시 그려도 그대로(UX 11차, 검수 r10·r11: 판정·링크 뒤 펼침이 초기화됐다)
+  let lanesOpen: boolean | undefined;
+  const openRules = new Set<string>();
   setInterval(() => root.querySelectorAll<HTMLElement>('[data-undo]').forEach(b => {
     const p = pending.get(b.dataset.undo!); if (p) b.textContent = `Undo · ${secsLeft(p)}s`;
   }), 250);
@@ -166,6 +169,8 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
     if (i.conflict) {
       const why = el('div', 'item-why warn');
       const rule = el('details', 'rule');
+      rule.open = openRules.has(i.id);
+      rule.addEventListener('toggle', () => { if (rule.open) openRules.add(i.id); else openRules.delete(i.id); });
       rule.append(el('summary', undefined, `Conflicts with decision ${i.decisionId ?? ''}`.trim()), el('p', 'rule-text', i.rule ?? i.why));
       why.append(rule);
       body.append(why);
@@ -303,7 +308,8 @@ export function mount(root: HTMLElement, api: ApprovalApi, opts: MountOptions = 
     if (s.lanes.length > 0) {
       // 좁은 화면에서는 접어 둔다(카드에 이미 같은 숫자가 있다).
       const sec = el('details', 'card lanes');
-      sec.open = !window.matchMedia('(max-width: 520px)').matches;
+      sec.open = lanesOpen ?? !window.matchMedia('(max-width: 520px)').matches;
+      sec.addEventListener('toggle', () => { lanesOpen = sec.open; });
       const sum = el('summary', 'lanes-summary');
       const auto = s.lanes.filter(l => l.state === 'autonomous').length;
       const label = el('span', 'lanes-label');
