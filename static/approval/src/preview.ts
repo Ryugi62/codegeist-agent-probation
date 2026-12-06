@@ -27,7 +27,10 @@ const ports: Ports = {
   clock: { now: () => new Date().toISOString(), newId: () => `draft-${++n}` },
 };
 const svc = new ProbationService(ports);
-const h = makeHandlers(svc);
+// 미리보기 승인자 = PAY·OPS 편집 권한이 있는 로컬 사용자(실사이트는 asUser mypermissions로 판정 — SPEC 관문 4-선행 D6).
+const previewUser = { accountId: 'preview-approver' };
+const agentIds: string[] = [];
+const h = makeHandlers(svc, { canJudge: async () => true, isAdmin: async () => true }, { list: async () => agentIds, add: async (id) => { if (!agentIds.includes(id)) agentIds.push(id); } });
 
 async function seed() {
   const comment = (issueKey: string, body: string) => svc.requestWrite({ agentId: 'triage-bot', kind: 'comment', area: 'PAY', issueKey, payload: { body } });
@@ -42,7 +45,7 @@ await seed();
 (globalThis as any).__probation = { audit, jiraWrites, ledger: () => ledger };
 mount(document.getElementById('root')!, {
   screen: () => h.resolvers.queue(),
-  judge: (draftId, verdict) => h.resolvers.judgeDraft({ draftId, verdict }),
-  judgeMany: (draftIds, verdict) => h.resolvers.judgeMany({ draftIds, verdict }),
+  judge: (draftId, verdict) => h.resolvers.judgeDraft({ draftId, verdict }, previewUser),
+  judgeMany: (draftIds, verdict) => h.resolvers.judgeMany({ draftIds, verdict }, previewUser),
   openIssue: (issueKey) => { (globalThis as any).__probation.opened = issueKey; return `Preview — in Jira this opens ${issueKey} in a new tab`; },
 });
