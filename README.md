@@ -12,17 +12,18 @@ sends the lane back to probation and resets its record.
 ## Status (honest)
 | Item | State |
 |---|---|
-| Domain + application + Forge adapters | done — `npm test` 100/100, `npm run e2e` 51 checks, `@forge/manifest` validation passes, `tsc` 0 errors |
+| Domain + application + Forge adapters | done — `npm test` 104/104, `npm run e2e` 51 checks, `@forge/manifest` validation passes, `tsc` 0 errors |
 | Forge modules | Rovo action + `rovo:mcp` tool · Jira workflow validator · issue comment trigger · Forge KVS storage · Custom UI approval page |
 | Live install on an Atlassian site | **not yet** — `app.id` in `manifest.yml` is a placeholder until `forge register` |
 | Demo video | not yet |
 
 ## Where it can and cannot stop a write
 - **Stops before the write**: writes made through this app's Rovo action / MCP tool, and workflow transitions by agent accounts (workflow validator).
-- **Cannot stop**: an agent writing with its own REST token. The app detects it after the fact (comment trigger) and puts that lane back on probation.
+- **Cannot stop**: an agent writing with its own REST token. The app detects only **comments** made that way, after the fact (comment trigger), and puts that lane back on probation. Field edits and new issues made with an agent's own token are not detected yet.
 - A person with edit rights in the project (never the lane's own account) can record that an already-applied write was
   undone (`rejectApplied` resolver — no button on the approval page yet) — that lane goes back to probation, or, on probation, back to reviewing every write.
 - Standing decisions (e.g. `WF-1`: transitions while status is "Won't Fix") are registered by a Jira admin through the `registerDecision` / `removeDecision` resolvers. A write that matches one is held as a draft **even in an autonomous lane**, and that lane goes back to probation. With no decision registered, nothing conflicts.
+- Approving a draft re-checks the issue first: if, while the draft waited, the issue came to match a standing decision, nothing is written — the draft stays with the conflict shown, and approving it again (after seeing the conflict) writes it. The ledger and the draft change only after Jira accepts the write; if Jira fails, the draft stays.
 - The lane identity is the **calling account from the Forge invocation context**, never an input field — an agent cannot claim another lane's autonomy. Give each agent its own service account to track agents separately.
 
 ## Why these defaults (data in `data/`)

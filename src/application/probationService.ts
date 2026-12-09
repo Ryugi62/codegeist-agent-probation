@@ -1,6 +1,6 @@
 // application 계층 — 유스케이스. domain만 import, I/O는 포트로 받는다(SPEC 「관문 2」).
 import {
-  decide, recordVerdict, revoke, laneKey, approvalsToRelease, policyForKind, wilsonLowerBound,
+  decide, findConflict, recordVerdict, revoke, laneKey, approvalsToRelease, policyForKind, wilsonLowerBound,
   type WriteRequest, type WriteKind, type StandingDecision, type Ledger, type Policies, type Verdict,
 } from '../domain/probation.ts';
 
@@ -57,9 +57,24 @@ export class ProbationService {
   async judgeDraft(draftId: string, verdict: Verdict): Promise<WriteOutcome> {
     const draft = await this.p.drafts.get(draftId);
     if (!draft) throw new Error(`draft not found: ${draftId}`);
+    if (verdict === 'approved') {
+      // 승인 시점 재검사(J4-4): 대기 중 이슈가 서 있는 결정과 충돌하게 됐으면 반영하지 않고 사유를 갱신한다.
+      // 사람이 그 충돌 사유를 본 뒤 다시 승인하면(Override) 반영한다.
+      if (draft.request.kind !== 'create') {
+        const target = await this.p.jira.snapshot(draft.request.issueKey);
+        const conflict = findConflict({ ...draft.request, target }, await this.p.decisions.forArea(draft.request.area));
+        const reason = conflict ? `conflict:${conflict.id}` : undefined;
+        if (reason && draft.reason !== reason) {
+          await this.p.drafts.put({ ...draft, reason });
+          await this.log(draft.request, 'recheck', reason);
+          return { status: 'drafted', reason };
+        }
+      }
+      // 반영 성공 뒤에만 장부·초안을 바꾼다(J1-4) — 실패하면 오류를 올리고 초안은 남는다.
+      await this.p.jira.apply(draft.request, draft.payload);
+    }
     const ledger = await this.p.ledger.load();
     await this.p.ledger.save(recordVerdict(ledger, draft.request, verdict, this.policies));
-    if (verdict === 'approved') await this.p.jira.apply(draft.request, draft.payload);
     await this.p.drafts.remove(draftId);
     await this.log(draft.request, verdict, `draft:${draftId}`);
     return { status: verdict === 'approved' ? 'applied' : 'drafted', reason: verdict };
