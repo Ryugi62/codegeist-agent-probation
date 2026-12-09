@@ -88,3 +88,9 @@ test('D7 Forge 진입점: payload에 넣은 context·principal로는 신원이 �
   const [d] = await h.resolvers.listDrafts();
   assert.equal(d.request.agentId, 'bot-b');
 });
+
+// D22 재판정(J-D22) 새 결함 2: 생성 요청의 projectKey가 Jira 프로젝트 키 꼴이 아니면(콜론 등) 칸 키가 다른 칸처럼 되살아난다.
+test('J-D22-2: 생성 요청의 projectKey는 Jira 프로젝트 키 꼴만 받는다', async () => {
+  const { h } = wired();
+  for (const bad of ['PAY:x', 'pay', 'PAY/1', ' PAY']) await assert.rejects(() => h.requestWriteAction({ kind: 'create', projectKey: bad, summary: 's' }, { accountId: 'bot-a' }), /projectKey/);
+});

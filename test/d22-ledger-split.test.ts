@@ -55,3 +55,13 @@ test('D22: 판정 1건은 그 칸 키 하나만 쓴다(다른 칸 키는 다시 
   await svc.rejectApplied({ agentId: 'bot-a', kind: 'comment', area: 'PAY', issueKey: 'PAY-1' });
   assert.deepEqual(writes.filter(k => k.startsWith('ledger')), ['ledger:comment:PAY:bot-a']);
 });
+
+// D22 재판정(J-D22) 새 결함 1: 초안 목록이 `drafts:index` 키 하나면 동시 보류가 서로 지워 초안이 화면에서 사라진다.
+test('J-D22-1: 초안 2건이 동시에 보류돼도 목록에 둘 다 남는다', async () => {
+  const kv = slowKv(); const p = makeKvPorts(kv);
+  const d = (id: string) => ({ id, request: { agentId: 'bot-a', kind: 'comment' as const, area: 'PAY', issueKey: 'PAY-1', target: {} }, payload: { body: id }, reason: 'probation', createdAt: 't' });
+  await Promise.all([p.drafts.put(d('d1')), p.drafts.put(d('d2'))]);
+  assert.deepEqual((await p.drafts.list()).map(x => x.id).sort(), ['d1', 'd2']);
+  await Promise.all([p.drafts.remove('d1'), p.drafts.put(d('d3'))]);
+  assert.deepEqual((await p.drafts.list()).map(x => x.id).sort(), ['d2', 'd3']);
+});

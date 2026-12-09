@@ -7,6 +7,7 @@ TOTAL	6279	713	11.4	-	-	-	-
 
 scenario	writes	drafted	applied	reverted_total	caught_as_draft	escaped	revocations	caught_pct
 no_gate	6279	0	6279	713	0	713	0	0.0
+review_every_write	6279	6279	0	713	713	0	0	100.0
 block_close_kind(workflow_condition)	6279	0	5874	713	404	309	0	56.7
 one_lane_for_the_bot	6279	5590	689	713	688	25	25	96.5
 product_kinds(field_edit|transition)	6279	4090	2189	713	649	64	64	91.0

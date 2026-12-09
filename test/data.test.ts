@@ -54,6 +54,9 @@ test("Flink Jira bot cold start (D22): first 30/90 days of a fresh install — r
   assert.deepEqual(cs(90, "review_every_write"), ["3710", "3710", "0", "41.2"]);
   assert.deepEqual(cs(90, pk), ["3710", "2534", "1176", "28.2"]);
   assert.deepEqual(cs(30, "one_lane_for_the_bot").slice(1, 3), ["2178", "0"]);
-  // review-every-write comparison row: 6,279 − 4,090 = 2,189 fewer reviews (−35%)
-  assert.equal(Math.round(((6279 - 4090) / 6279) * 100), 35);
+  // review-every-write comparison row (main table): 6,279 reviews vs per-kind 4,090 → 2,189 fewer (−35%)
+  const main = (s: string, col: number) => Number(lines.find((l) => l.startsWith(s + "\t"))!.split("\t")[col]);
+  assert.deepEqual([main("review_every_write", 2), main("review_every_write", 5)], [6279, 713]);
+  const saved = main("review_every_write", 2) - main(pk, 2);
+  assert.deepEqual([saved, Math.round((saved / main("review_every_write", 2)) * 100)], [2189, 35]);
 });

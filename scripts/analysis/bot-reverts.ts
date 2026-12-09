@@ -24,6 +24,7 @@ const scenarios: [string, (k: string) => string, ((k: string) => typeof DEFAULT_
 ];
 console.log("\nscenario\twrites\tdrafted\tapplied\treverted_total\tcaught_as_draft\tescaped\trevocations\tcaught_pct");
 console.log(`no_gate\t${writes.length}\t0\t${writes.length}\t${reverted}\t0\t${reverted}\t0\t0.0`);
+console.log(`review_every_write\t${writes.length}\t${writes.length}\t0\t${reverted}\t${reverted}\t0\t0\t100.0`);
 const base = blockKind(writes, "close");
 console.log(`block_close_kind(workflow_condition)\t${writes.length}\t0\t${base.applied}\t${reverted}\t${base.caught}\t${base.escaped}\t0\t${((base.caught / reverted) * 100).toFixed(1)}`);
 for (const [name, laneOf, policyOf] of scenarios) {

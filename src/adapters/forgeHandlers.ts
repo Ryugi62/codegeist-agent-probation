@@ -72,6 +72,8 @@ export function makeHandlers(svc: ProbationService, access: Access, registry: Ag
       const kind = input.kind as WriteKind;
       if (!KINDS.includes(kind)) throw new Error(`unsupported kind: ${String(input.kind)}`);
       const issueKey = kind === 'create' ? need(input.projectKey, 'projectKey') : need(input.issueKey, 'issueKey');
+      // J-D22-2: 생성의 영역 = projectKey 그대로라 Jira 프로젝트 키 꼴만(콜론·소문자·슬래시면 칸 키가 다른 칸처럼 되살아난다).
+      if (kind === 'create' && !/^[A-Z][A-Z0-9_]+$/.test(issueKey)) throw new Error('invalid projectKey (Jira project key, e.g. PAY)');
       const fields = typeof input.fieldsJson === 'string' ? JSON.parse(input.fieldsJson) : input.fields;
       return svc.requestWrite({
         agentId, kind, issueKey, area: kind === 'create' ? issueKey : areaOf(issueKey),

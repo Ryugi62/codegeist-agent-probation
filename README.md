@@ -12,7 +12,7 @@ sends the lane back to probation and resets its record.
 ## Status (honest)
 | Item | State |
 |---|---|
-| Domain + application + Forge adapters | done — `npm test` 109/109, `npm run e2e` 51 checks, `@forge/manifest` validation passes, `tsc` 0 errors |
+| Domain + application + Forge adapters | done — `npm test` 112/112, `npm run e2e` 51 checks, `@forge/manifest` validation passes, `tsc` 0 errors |
 | Forge modules | Rovo action + `rovo:mcp` tool · Jira workflow validator · issue comment trigger · Forge KVS storage · Custom UI approval page |
 | Live install on an Atlassian site | **not yet** — `app.id` in `manifest.yml` is a placeholder until `forge register` |
 | Demo video | not yet |
@@ -88,8 +88,8 @@ sends the lane back to probation and resets its record.
   not an LLM agent. The replay assumes a reviewer would have rejected exactly the drafts that were undone later in
   reality — the 394-issue rollback was a policy decision taken months after the writes, so a real reviewer might not
   have rejected those closes one by one. Without the 394 bulk-rollback writes, per-kind lanes still stop 255 of 319
-  undone writes (79.9%) as drafts. Storage: the ledger is one KVS key per lane, so verdicts in different lanes never
-  overwrite each other; two verdicts in the *same* lane at the same instant can still lose one count, and the audit log is
+  undone writes (79.9%) as drafts. Storage: the ledger is one KVS key per lane and each draft is its own key (listed by
+  key prefix), so verdicts in different lanes and drafts held at the same time never overwrite each other; two verdicts in the *same* lane at the same instant can still lose one count, and the audit log is
   still a single key (last 500 entries). The replay does not exercise standing-decision conflicts (it measures human
   undo, not conflict with a recorded decision). Splitting per field instead of per kind changed little (90.9% caught).
 
