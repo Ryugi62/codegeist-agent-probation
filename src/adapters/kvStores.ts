@@ -1,12 +1,23 @@
 // Forge KVS 어댑터 — 원장·초안·판정 기록·결정·에이전트 목록. @forge/kvs는 infrastructure가 KeyValue로 주입한다.
-// 한계(SPEC 비목표): 원장은 키 1개 읽고-쓰기 — 동시 판정이 겹치면 마지막 쓰기가 이긴다.
-import type { Ledger, StandingDecision } from '../domain/probation.ts';
+// 원장(D22): 칸마다 키 1개 — 서로 다른 칸 판정이 겹쳐도 서로 지우지 않는다. 같은 칸 동시 판정은 남은 한계(README).
+import type { Ledger, LaneRecord, StandingDecision } from '../domain/probation.ts';
 import type { Ports, Draft, AuditEntry } from '../application/probationService.ts';
 
 export interface KeyValue {
   get(key: string): Promise<unknown>;
   set(key: string, value: unknown): Promise<void>;
   delete(key: string): Promise<void>;
+  listPrefix(prefix: string): Promise<Array<{ key: string; value: unknown }>>;
+}
+const LEDGER = 'ledger:';
+// 칸 키 agent/kind/area → ledger:<kind>:<area>:<agent>. Forge 키에 슬래시를 쓰지 않는다. 계정 id의 콜론은 맨 뒤라 되살릴 수 있다.
+export function laneStorageKey(lane: string): string {
+  const [agentId, kind, area] = lane.split('/');
+  return `${LEDGER}${kind}:${area}:${agentId}`;
+}
+function laneFromStorageKey(key: string): string {
+  const [kind, area, ...agent] = key.slice(LEDGER.length).split(':');
+  return `${agent.join(':')}/${kind}/${area}`;
 }
 const AUDIT_CAP = 500;
 
@@ -14,8 +25,8 @@ export function makeKvPorts(kv: KeyValue): Omit<Ports, 'jira' | 'clock'> {
   const draftIds = async () => ((await kv.get('drafts:index')) as string[] | undefined) ?? [];
   return {
     ledger: {
-      load: async () => ((await kv.get('ledger')) as Ledger | undefined) ?? {},
-      save: (l) => kv.set('ledger', l),
+      load: async () => Object.fromEntries((await kv.listPrefix(LEDGER)).map(({ key, value }) => [laneFromStorageKey(key), value as LaneRecord])),
+      saveLanes: async (changes) => { await Promise.all(Object.entries(changes).map(([lane, rec]) => kv.set(laneStorageKey(lane), rec))); },
     },
     decisions: { forArea: async (area) => ((await kv.get(`decisions:${area}`)) as StandingDecision[] | undefined) ?? [] },
     drafts: {

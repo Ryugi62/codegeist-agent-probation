@@ -17,7 +17,7 @@ function fakeJira(status = 'Open') {
 const r = (kind: WriteRequest['kind'], issueKey = 'PAY-1'): WriteRequest => ({ agentId: 'bot-a', kind, area: 'PAY', issueKey, target: {} });
 function memKv(): KeyValue & { m: Map<string, unknown> } {
   const m = new Map<string, unknown>();
-  return { m, get: async (k) => m.get(k), set: async (k, v) => { m.set(k, structuredClone(v)); }, delete: async (k) => { m.delete(k); } };
+  return { m, get: async (k) => m.get(k), set: async (k, v) => { m.set(k, structuredClone(v)); }, delete: async (k) => { m.delete(k); }, listPrefix: async (p: string) => [...m].filter(([k]) => k.startsWith(p)).map(([key, value]) => ({ key, value: structuredClone(value) })), };
 }
 
 test('REST 계약: 댓글 = POST …/comment, ADF 본문', async () => {
@@ -53,7 +53,7 @@ test('REST: Jira 오류 응답은 예외(조용히 성공 처리 금지)', async
 test('KV 저장소: 원장·초안 목록·판정 기록 왕복, 기록은 최근 500건만', async () => {
   const kv = memKv(); const p = makeKvPorts(kv);
   assert.deepEqual(await p.ledger.load(), {});
-  await p.ledger.save({ 'a/comment/PAY': { approved: 1, rejected: 0, revocations: 0 } });
+  await p.ledger.saveLanes({ 'a/comment/PAY': { approved: 1, rejected: 0, revocations: 0 } });
   assert.equal((await p.ledger.load())['a/comment/PAY'].approved, 1);
   const d = { id: 'd1', request: r('comment'), payload: { body: 'x' }, reason: 'probation', createdAt: 't' };
   await p.drafts.put(d); assert.deepEqual((await p.drafts.list()).map(x => x.id), ['d1']);
@@ -104,10 +104,10 @@ test('워크플로 검증기: 수습 에이전트 → result false · 사람 →
 });
 test('댓글 이벤트: 에이전트 계정이 앱 밖에서 쓴 댓글 → 칸 되돌림', async () => {
   const { h, kv } = wired();
-  kv.m.set('ledger', { 'bot-a/comment/PAY': { approved: 22, rejected: 0, revocations: 0 } });
+  kv.m.set('ledger:comment:PAY:bot-a', { approved: 22, rejected: 0, revocations: 0 });
   const res = await h.onCommented({ issue: { key: 'PAY-4' }, comment: { author: { accountId: 'bot-a' } } });
   assert.equal(res, 'revoked');
-  assert.equal((kv.m.get('ledger') as Record<string, { revocations: number }>)['bot-a/comment/PAY'].revocations, 1);
+  assert.equal((kv.m.get('ledger:comment:PAY:bot-a') as { revocations: number }).revocations, 1);
 });
 test('승인 화면 리졸버: 목록 → 승인 → Jira 쓰기 1', async () => {
   const { h, j } = wired();

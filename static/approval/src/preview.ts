@@ -18,7 +18,7 @@ const audit: AuditEntry[] = [];
 export const jiraWrites: string[] = [];
 let n = 0;
 const ports: Ports = {
-  ledger: { load: async () => ledger, save: async (l) => { ledger = l; } },
+  ledger: { load: async () => ledger, saveLanes: async (l) => { ledger = { ...ledger, ...l }; } },
   decisions: { forArea: async (a) => decisions.filter(d => d.area === a) },
   drafts: { put: async (d) => { drafts.set(d.id, d); }, get: async (id) => drafts.get(id), remove: async (id) => { drafts.delete(id); }, list: async () => [...drafts.values()] },
   jira: { snapshot: async (k) => ({ status: status[k] ?? 'Open' }), apply: async (r) => { jiraWrites.push(`${r.kind} ${r.issueKey}`); } },

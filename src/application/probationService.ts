@@ -16,7 +16,7 @@ export interface AuditEntry { at: string; lane: string; issueKey: string; event:
 export type LaneRef = Pick<WriteRequest, 'agentId' | 'kind' | 'area' | 'issueKey'>;
 
 export interface Ports {
-  ledger: { load(): Promise<Ledger>; save(l: Ledger): Promise<void> };
+  ledger: { load(): Promise<Ledger>; saveLanes(changes: Ledger): Promise<void> };   // saveLanes = 준 칸만 덮어쓴다(D22)
   decisions: { forArea(area: string): Promise<StandingDecision[]> };
   drafts: { put(d: Draft): Promise<void>; get(id: string): Promise<Draft | undefined>; remove(id: string): Promise<void>; list(): Promise<Draft[]> };
   jira: { snapshot(issueKey: string): Promise<Record<string, string>>; apply(r: WriteRequest, p: WritePayload): Promise<void> };
@@ -74,7 +74,7 @@ export class ProbationService {
       await this.p.jira.apply(draft.request, draft.payload);
     }
     const ledger = await this.p.ledger.load();
-    await this.p.ledger.save(recordVerdict(ledger, draft.request, verdict, this.policies));
+    await this.persist(ledger, recordVerdict(ledger, draft.request, verdict, this.policies));
     await this.p.drafts.remove(draftId);
     await this.log(draft.request, verdict, `draft:${draftId}`);
     return { status: verdict === 'approved' ? 'applied' : 'drafted', reason: verdict };
@@ -83,14 +83,15 @@ export class ProbationService {
   async rejectApplied(ref: LaneRef): Promise<void> {
     const req = { ...ref, target: {} };
     const ledger = await this.p.ledger.load();
-    await this.p.ledger.save(recordVerdict(ledger, req, 'rejected', this.policies));
+    await this.persist(ledger, recordVerdict(ledger, req, 'rejected', this.policies));
     await this.log(req, 'rejected-after-apply', 'human');
   }
 
   async reportOutsideWrite(ref: LaneRef): Promise<'revoked' | 'ignored'> {
     if (!(await this.p.agents.isAgent(ref.agentId))) return 'ignored';
     const req = { ...ref, target: {} };
-    await this.p.ledger.save(revoke(await this.p.ledger.load(), req));
+    const ledger = await this.p.ledger.load();
+    await this.persist(ledger, revoke(ledger, req));
     await this.log(req, 'revoked', 'outside-write');
     return 'revoked';
   }
@@ -147,8 +148,14 @@ export class ProbationService {
   private async judge(req: WriteRequest) {
     const [ledger, decisions] = await Promise.all([this.p.ledger.load(), this.p.decisions.forArea(req.area)]);
     const d = decide(ledger, req, decisions, this.policies, this.p.clock.random?.());
-    if (d.ledger !== ledger) await this.p.ledger.save(d.ledger);
+    await this.persist(ledger, d.ledger);
     return d;
+  }
+
+  // D22: 바뀐 칸만 쓴다 — 다른 칸을 옛 값으로 덮어쓰지 않는다.
+  private async persist(before: Ledger, after: Ledger): Promise<void> {
+    const changed = Object.fromEntries(Object.entries(after).filter(([k, v]) => JSON.stringify(before[k]) !== JSON.stringify(v)));
+    if (Object.keys(changed).length > 0) await this.p.ledger.saveLanes(changed);
   }
 
   private async hold(req: WriteRequest, payload: WritePayload, reason: string): Promise<string> {

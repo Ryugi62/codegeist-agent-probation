@@ -43,3 +43,13 @@ test("replay reports applied and escaped per kind", () => {
   assert.deepEqual(r.byKind["priority-down"], { writes: 23, applied: 1, escaped: 1 });
   assert.deepEqual(r.byKind.unassign, { writes: 1, applied: 0, escaped: 0 });
 });
+
+// D22(mock-r1 J2-7): cold-start cost — how many reviews in the first N days after install, before any lane is released.
+import { coldStart } from "../scripts/analysis/botReverts.ts";
+test("coldStart replays only the first N days from the first write and counts reviews per day", () => {
+  const day = (d: number, i: number): BotWrite => ({ kind: "priority-down", reverted: false, created: new Date(Date.UTC(2022, 0, 1 + d, 0, 0, i)).toISOString() });
+  const writes = [...Array.from({ length: 25 }, (_, i) => day(0, i)), ...Array.from({ length: 10 }, (_, i) => day(40, i))];
+  const c = coldStart(writes, (k) => k, 30);
+  assert.deepEqual([c.writes, c.reviews, c.autonomous], [25, 22, 3]);
+  assert.equal(c.reviewsPerDay, 22 / 30);
+});

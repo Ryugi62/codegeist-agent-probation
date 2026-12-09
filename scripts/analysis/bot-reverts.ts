@@ -1,6 +1,6 @@
 // CLI: node scripts/analysis/bot-reverts.ts data/flink-jira-bot-changes-2026-12-06.jsonl flink-jira-bot > data/flink-jira-bot-reverts-2026-12-06.tsv
 import { readFileSync } from "node:fs";
-import { measureReverts, botWrites, replay, blockKind, type Issue } from "./botReverts.ts";
+import { measureReverts, botWrites, replay, blockKind, coldStart, type Issue } from "./botReverts.ts";
 import { DEFAULT_POLICY } from "../../src/domain/probation.ts";
 
 const [file, bot] = process.argv.slice(2);
@@ -35,3 +35,14 @@ console.log("\nscenario\tkind\twrites\tapplied_autonomously\tescaped");
 for (const [name, bk] of perKind) for (const [k, v] of Object.entries(bk)) console.log(`${name}\t${k}\t${v.writes}\t${v.applied}\t${v.escaped}`);
 console.log("# block_close_kind = a workflow condition forbidding the bot's close transition (405 never written, 0 reviews) — chosen with hindsight: it needs to know in advance which kind goes bad.");
 console.log("# replay rule: src/domain/probation.ts (Wilson lower bound >= 0.85, >= 20 verdicts). Assumes a reviewer rejects exactly the drafts later reverted in reality.");
+
+console.log("\ncold_start_days\tscenario\twrites\treviews\twritten_autonomously\treviews_per_day");
+for (const days of [7, 30, 90]) {
+  const n = writes.filter((w) => Date.parse(w.created) < Date.parse(writes[0].created) + days * 86_400_000).length;
+  console.log(`${days}\treview_every_write\t${n}\t${n}\t0\t${(n / days).toFixed(1)}`);
+  for (const [name, laneOf] of [["one_lane_for_the_bot", () => "all"], ["product_kinds(field_edit|transition)", (k: string) => (k === "close" ? "transition" : "field_edit")]] as const) {
+    const c = coldStart(writes, laneOf as any, days);
+    console.log(`${days}\t${name}\t${c.writes}\t${c.reviews}\t${c.autonomous}\t${c.reviewsPerDay.toFixed(1)}`);
+  }
+}
+console.log("# cold start = first N days from the bot's first write, replayed from an empty ledger (a fresh install).");

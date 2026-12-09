@@ -28,3 +28,15 @@ product_kinds+field_edit_spot_check_1in5	close	405	0	0
 product_kinds+field_edit_spot_check_1in5	unassign	1006	359	6
 # block_close_kind = a workflow condition forbidding the bot's close transition (405 never written, 0 reviews) — chosen with hindsight: it needs to know in advance which kind goes bad.
 # replay rule: src/domain/probation.ts (Wilson lower bound >= 0.85, >= 20 verdicts). Assumes a reviewer rejects exactly the drafts later reverted in reality.
+
+cold_start_days	scenario	writes	reviews	written_autonomously	reviews_per_day
+7	review_every_write	1	1	0	0.1
+7	one_lane_for_the_bot	1	1	0	0.1
+7	product_kinds(field_edit|transition)	1	1	0	0.1
+30	review_every_write	2178	2178	0	72.6
+30	one_lane_for_the_bot	2178	2178	0	72.6
+30	product_kinds(field_edit|transition)	2178	1270	908	42.3
+90	review_every_write	3710	3710	0	41.2
+90	one_lane_for_the_bot	3710	3710	0	41.2
+90	product_kinds(field_edit|transition)	3710	2534	1176	28.2
+# cold start = first N days from the bot's first write, replayed from an empty ledger (a fresh install).

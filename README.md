@@ -12,7 +12,7 @@ sends the lane back to probation and resets its record.
 ## Status (honest)
 | Item | State |
 |---|---|
-| Domain + application + Forge adapters | done — `npm test` 104/104, `npm run e2e` 51 checks, `@forge/manifest` validation passes, `tsc` 0 errors |
+| Domain + application + Forge adapters | done — `npm test` 109/109, `npm run e2e` 51 checks, `@forge/manifest` validation passes, `tsc` 0 errors |
 | Forge modules | Rovo action + `rovo:mcp` tool · Jira workflow validator · issue comment trigger · Forge KVS storage · Custom UI approval page |
 | Live install on an Atlassian site | **not yet** — `app.id` in `manifest.yml` is a placeholder until `forge register` |
 | Demo video | not yet |
@@ -44,11 +44,15 @@ sends the lane back to probation and resets its record.
   | Lanes | Writes that waited for a human | Written autonomously | Undone writes stopped as drafts | Slipped through |
   |---|---|---|---|---|
   | none (the bot as it ran) | 0 | 6,279 | 0 of 713 | 713 |
+  | *review every write (what approval apps do today)* | 6,279 (100%) | 0 | 713 (100%) | 0 |
   | *baseline: workflow condition forbidding the bot's close* | 0 (405 closes never written) | 5,874 | 404 (56.7%) | 309 |
   | one lane for the whole bot | 5,590 (89%) | 689 | 688 (96.5%) | 25 |
   | **per write kind (this app)** | **4,090 (65%)** | **2,189** | **649 (91.0%)** | **64** |
   | per write kind, field edits spot-checked 1 in 5 | 4,089 (65%) | 2,190 | 648 (90.9%) | 65 |
 
+  **Against reviewing every write** (the approval-app default), per-kind lanes cut reviews from 6,279 to 4,090
+  (**−2,189, −35%**) and let 64 undone writes through (9.0% of 713). Seconds per review were not measured, so this is
+  not converted into hours.
   **The honest value is the gap over the baseline, not 91%.** Forbidding one kind is free and stops 404 undone writes —
   but only if you knew *in advance* that auto-close would go bad (here it was rolled back months later). Per-kind lanes
   need no such foresight and stop **245 more** undone writes (priority drops, unassigns), at **4,090 reviews against 0 —
@@ -62,6 +66,20 @@ sends the lane back to probation and resets its record.
   In every lane setup the auto-close kind was never released (0 of 405 written autonomously); in the per-kind row each
   slipped write sent its lane back to probation (64 revocations). Reproduce: `node scripts/analysis/bot-reverts.ts data/flink-jira-bot-changes-2026-12-06.jsonl flink-jira-bot`
   (raw changelog from the public REST API; people replaced by h1…h1102).
+- **Cold start (fresh install, empty ledger)** — same replay, cut to the first days after the bot's first write
+  (fourth table of the TSV). The bot wrote 1 change in its first week, then ramped to 2,178 in its first 30 days:
+
+  | First N days | Writes | Review every write | One lane for the bot | **Per write kind (this app)** |
+  |---|---|---|---|---|
+  | 30 | 2,178 | 2,178 (72.6/day) | 2,178 (72.6/day) | **1,270 (42.3/day) · 908 autonomous** |
+  | 90 | 3,710 | 3,710 (41.2/day) | 3,710 (41.2/day) | **2,534 (28.2/day) · 1,176 autonomous** |
+
+  Month one is the expensive part: a lane needs 22 straight approvals, and every lane (account × kind × project)
+  starts from zero — 3 agents × 10 projects × 4 kinds is up to 120 lanes. Drafts of one lane can be approved 10 at a
+  time (`judgeMany`), so 42 drafts/day is about 5 batch confirmations. There is no cross-project prior yet.
+- Who pays: the Jira site admin's tooling budget (platform / IT team that installs Marketplace apps), billed monthly
+  through Atlassian Marketplace. Planned price **$1.00 per user per month** (100-user Cloud site), inside the range of
+  comparable approval apps we checked ($0.10–1.75). No paying users yet.
 - `test/data.test.ts` checks that these files add up to the numbers above.
 - Limits: every replay number comes from one bot in one project (a single path — treat it as provisional until more
   bots are replayed). The replay records an undone spot-checked write as a rejection at write time; in reality undos came a median
@@ -70,7 +88,9 @@ sends the lane back to probation and resets its record.
   not an LLM agent. The replay assumes a reviewer would have rejected exactly the drafts that were undone later in
   reality — the 394-issue rollback was a policy decision taken months after the writes, so a real reviewer might not
   have rejected those closes one by one. Without the 394 bulk-rollback writes, per-kind lanes still stop 255 of 319
-  undone writes (79.9%) as drafts. The replay does not exercise standing-decision conflicts (it measures human
+  undone writes (79.9%) as drafts. Storage: the ledger is one KVS key per lane, so verdicts in different lanes never
+  overwrite each other; two verdicts in the *same* lane at the same instant can still lose one count, and the audit log is
+  still a single key (last 500 entries). The replay does not exercise standing-decision conflicts (it measures human
   undo, not conflict with a recorded decision). Splitting per field instead of per kind changed little (90.9% caught).
 
 ## Run it

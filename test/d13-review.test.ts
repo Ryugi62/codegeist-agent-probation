@@ -42,7 +42,7 @@ function ports(random?: () => number) {
   const drafts = new Map<string, Draft>();
   let n = 0;
   const p: Ports = {
-    ledger: { load: async () => ledger, save: async (x) => { ledger = x; } },
+    ledger: { load: async () => ledger, saveLanes: async (x) => { ledger = { ...ledger, ...x }; } },
     decisions: { forArea: async () => [] },
     drafts: { put: async (d) => { drafts.set(d.id, d); }, get: async (id) => drafts.get(id), remove: async (id) => { drafts.delete(id); }, list: async () => [...drafts.values()] },
     jira: { snapshot: async () => ({}), apply: async () => {} },

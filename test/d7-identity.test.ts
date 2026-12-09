@@ -9,11 +9,11 @@ import { makeHandlers, callerOf } from '../src/adapters/forgeHandlers.ts';
 
 function memKv() {
   const m = new Map<string, unknown>();
-  return { m, get: async (k: string) => m.get(k), set: async (k: string, v: unknown) => { m.set(k, v); }, delete: async (k: string) => { m.delete(k); } };
+  return { m, get: async (k: string) => m.get(k), set: async (k: string, v: unknown) => { m.set(k, v); }, delete: async (k: string) => { m.delete(k); }, listPrefix: async (p: string) => [...m].filter(([k]) => k.startsWith(p)).map(([key, value]) => ({ key, value })) };
 }
 function wired() {
   const kv = memKv(); kv.m.set('agents', ['bot-a', 'bot-b']);
-  kv.m.set('ledger', { 'bot-a/comment/PAY': { approved: 22, rejected: 0, revocations: 0 } });
+  kv.m.set('ledger:comment:PAY:bot-a', { approved: 22, rejected: 0, revocations: 0 });
   const calls: string[] = [];
   const rq = async (_path: string, init?: { method?: string }) => {
     calls.push(init?.method ?? 'GET');

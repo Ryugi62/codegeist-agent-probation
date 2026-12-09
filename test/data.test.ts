@@ -44,3 +44,16 @@ test("Flink Jira bot: humans undid 713 of 6,279 automated writes; per-kind lanes
   // sensitivity: without the one-day bulk rollback, per-kind lanes still stop ~80% of undone writes
   assert.equal(Math.round(((649 - 394) / (713 - 394)) * 1000) / 10, 79.9);
 });
+
+test("Flink Jira bot cold start (D22): first 30/90 days of a fresh install — reviews per scenario match the README", () => {
+  const lines = rows("flink-jira-bot-reverts-2026-12-06.tsv");
+  const cs = (days: number, scenario: string) => lines.find((l) => l.startsWith(`${days}\t${scenario}\t`))!.split("\t").slice(2);
+  const pk = "product_kinds(field_edit|transition)";
+  assert.deepEqual(cs(30, "review_every_write"), ["2178", "2178", "0", "72.6"]);
+  assert.deepEqual(cs(30, pk), ["2178", "1270", "908", "42.3"]);
+  assert.deepEqual(cs(90, "review_every_write"), ["3710", "3710", "0", "41.2"]);
+  assert.deepEqual(cs(90, pk), ["3710", "2534", "1176", "28.2"]);
+  assert.deepEqual(cs(30, "one_lane_for_the_bot").slice(1, 3), ["2178", "0"]);
+  // review-every-write comparison row: 6,279 − 4,090 = 2,189 fewer reviews (−35%)
+  assert.equal(Math.round(((6279 - 4090) / 6279) * 100), 35);
+});

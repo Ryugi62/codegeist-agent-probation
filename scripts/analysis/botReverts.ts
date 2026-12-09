@@ -151,3 +151,15 @@ export function blockKind(writes: BotWrite[], blocked: WriteKind) {
     caught: b.filter((w) => w.reverted).length, escaped: rest.filter((w) => w.reverted).length,
   };
 }
+
+/** Cold start (D22): the first `days` after the first write, replayed from an empty ledger — the review load a new install sees. */
+export function coldStart(
+  writes: BotWrite[], laneOf: (k: WriteKind) => string, days: number,
+  policyOf: (k: WriteKind) => ReleasePolicy = () => DEFAULT_POLICY,
+) {
+  if (writes.length === 0) return { writes: 0, reviews: 0, autonomous: 0, reviewsPerDay: 0 };
+  const end = Date.parse(writes[0].created) + days * 86_400_000;
+  const window = writes.filter((w) => Date.parse(w.created) < end);
+  const r = replay(window, laneOf, policyOf);
+  return { writes: window.length, reviews: r.drafted, autonomous: r.applied, reviewsPerDay: r.drafted / days };
+}

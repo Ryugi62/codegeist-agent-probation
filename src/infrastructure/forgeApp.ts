@@ -1,6 +1,6 @@
 // infrastructure — Forge SDK를 아는 유일한 곳. 포트 구현체에 실제 SDK를 꽂는다.
 import api, { assumeTrustedRoute } from '@forge/api';
-import { kvs } from '@forge/kvs';
+import { kvs, WhereConditions } from '@forge/kvs';
 import Resolver from '@forge/resolver';
 import { randomUUID, randomInt } from 'node:crypto';
 import { ProbationService } from '../application/probationService.ts';
@@ -9,8 +9,22 @@ import { makeJiraPort } from '../adapters/jiraRest.ts';
 import { makeKvPorts, makeAgentRegistry, makeDecisionRegistry } from '../adapters/kvStores.ts';
 import { makeHandlers } from '../adapters/forgeHandlers.ts';
 
+// 접두 조회(D22 칸별 원장) — 페이지(최대 100)를 끝까지 넘긴다.
+async function listPrefix(prefix: string): Promise<Array<{ key: string; value: unknown }>> {
+  const out: Array<{ key: string; value: unknown }> = [];
+  let cursor: string | undefined;
+  do {
+    let q = kvs.query().where('key', WhereConditions.beginsWith(prefix)).limit(100);
+    if (cursor) q = q.cursor(cursor);
+    const page = await q.getMany<unknown>();
+    out.push(...page.results.map(r => ({ key: r.key, value: r.value })));
+    cursor = page.nextCursor;
+  } while (cursor);
+  return out;
+}
+const kvAdapter = { get: (k: string) => kvs.get(k), set: (k: string, v: unknown) => kvs.set(k, v as any), delete: (k: string) => kvs.delete(k), listPrefix };
 const service = new ProbationService({
-  ...makeKvPorts({ get: (k) => kvs.get(k), set: (k, v) => kvs.set(k, v as any), delete: (k) => kvs.delete(k) }),
+  ...makeKvPorts(kvAdapter),
   jira: makeJiraPort((path, init) => api.asApp().requestJira(assumeTrustedRoute(path), {
     method: init?.method ?? 'GET',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
@@ -18,7 +32,6 @@ const service = new ProbationService({
   })),
   clock: { now: () => new Date().toISOString(), newId: () => randomUUID(), random: () => randomInt(0, 2 ** 31) / 2 ** 31 },
 }, RECOMMENDED_POLICIES);
-const kvAdapter = { get: (k: string) => kvs.get(k), set: (k: string, v: unknown) => kvs.set(k, v as any), delete: (k: string) => kvs.delete(k) };
 // 승인자 권한(D6): 판정을 누른 사람 신분(asUser)으로 Jira mypermissions를 묻는다 — 앱 권한(asApp)으로 판단하지 않는다.
 async function hasPermission(projectKey: string | undefined, permission: string): Promise<boolean> {
   const q = new URLSearchParams({ permissions: permission, ...(projectKey ? { projectKey } : {}) });

@@ -13,7 +13,7 @@ function fakes() {
   const writes: Array<{ r: WriteRequest; p: WritePayload }> = [];
   let n = 0;
   const ports: Ports = {
-    ledger: { load: async () => ledger, save: async (l) => { ledger = l; } },
+    ledger: { load: async () => ledger, saveLanes: async (l) => { ledger = { ...ledger, ...l }; } },
     decisions: { forArea: async (a) => decisions.filter(d => d.area === a) },
     drafts: {
       put: async (d) => { drafts.set(d.id, d); }, get: async (id) => drafts.get(id),
